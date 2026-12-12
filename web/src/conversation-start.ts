@@ -5,6 +5,7 @@ import type {
   ExecutionSettings,
   MessagePayload,
   Project,
+  RememberSettings,
   Thread,
   ThreadDetail,
 } from "./types";
@@ -15,6 +16,7 @@ type PendingStart = {
     client_request_id: string;
     title?: string;
     execution_settings: ExecutionSettings;
+    remember?: RememberSettings;
   };
   thread?: Thread;
   command?: Command;
@@ -72,12 +74,14 @@ export async function startConversation(
   payload: MessagePayload,
   scope: string,
   onPending: (thread?: Thread) => void,
+  remember?: RememberSettings,
 ): Promise<{ thread: Thread; command: Command }> {
   const pending = pendingConversation(project.id, scope) || {
     request: {
       project_id: project.id,
       client_request_id: payload.client_request_id,
       execution_settings: settings,
+      ...(remember && Object.keys(remember).length ? { remember } : {}),
     },
   };
   savePending(project.id, scope, pending);

@@ -4,6 +4,7 @@ import {
   ExternalLink,
   Folder,
   Menu,
+  SquarePen,
   Monitor,
   Plus,
   RefreshCw,
@@ -14,6 +15,7 @@ import {
 import { api, errorText, post, setSession } from "./api";
 import { ErrorMessage, Modal, Spinner } from "./components";
 import Composer from "./Composer";
+import { withRecentSettings } from "./new-settings";
 import NewConversation from "./NewConversation";
 import { Login, PairingDialog, useInitialSession } from "./Dialogs";
 import Interactions from "./Interactions";
@@ -58,6 +60,7 @@ import type {
   Project,
   ThreadPage,
   ExecutionSettings,
+  RememberSettings,
   ThreadOwnership,
 } from "./types";
 import { busyStatus, object, statusLabels, string } from "./utils";
@@ -142,6 +145,36 @@ function Workspace({
   const [loading, setLoading] = useState(true);
   const [loadingThread, setLoadingThread] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [narrow, setNarrow] = useState(
+    () => window.matchMedia?.("(max-width: 850px)").matches ?? false,
+  );
+  const drawer = useRef<HTMLElement>(null);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const gesture = useRef<{ x: number; y: number } | null>(null);
+  useEffect(() => {
+    const media = window.matchMedia?.("(max-width: 850px)");
+    if (!media) return;
+    const change = () => {
+      setNarrow(media.matches);
+      if (!media.matches) setSidebarOpen(false);
+    };
+    media.addEventListener("change", change);
+    return () => media.removeEventListener("change", change);
+  }, []);
+  useEffect(() => {
+    if (!sidebarOpen || !narrow) return;
+    const button = menuButton.current;
+    drawer.current
+      ?.querySelector<HTMLButtonElement>(".sidebar-close")
+      ?.focus({ preventScroll: true });
+    drawer.current
+      ?.querySelector('[aria-current="page"]')
+      ?.scrollIntoView({ block: "nearest" });
+    return () => {
+      if (drawer.current?.contains(document.activeElement))
+        button?.focus({ preventScroll: true });
+    };
+  }, [sidebarOpen, narrow]);
   const [dialog, setDialog] = useState<
     "pair" | "about" | "project" | "import" | null
   >(null);
@@ -289,7 +322,8 @@ function Workspace({
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
-      if (event.key === "Escape") setSidebarOpen(false);
+      if (event.key === "Escape" && !document.querySelector("dialog[open]"))
+        setSidebarOpen(false);
       if (
         target?.isContentEditable ||
         /^(INPUT|TEXTAREA|SELECT)$/.test(target?.tagName || "") ||
@@ -1086,7 +1120,31 @@ function Workspace({
       throw reason;
     }
   };
-  const saveThreadSettings = async (settings: ExecutionSettings) => {
+  const rememberChoices = (
+    thread: Thread,
+    settings: ExecutionSettings,
+    remember?: RememberSettings,
+  ) => {
+    if (!remember || !Object.keys(remember).length) return;
+    // Invalidate list requests started before the settings transaction.
+    ++listFetchRef.current;
+    setProjects((current) =>
+      current.map((project) =>
+        withRecentSettings(
+          project,
+          thread.host_id,
+          thread.project_id || undefined,
+          settings,
+          remember,
+        ),
+      ),
+    );
+    scheduleRefresh(true);
+  };
+  const saveThreadSettings = async (
+    settings: ExecutionSettings,
+    remember?: RememberSettings,
+  ) => {
     const thread = detail?.thread;
     if (!thread) return;
     try {
@@ -1096,12 +1154,14 @@ function Workspace({
           method: "PATCH",
           body: JSON.stringify({
             execution_settings: settings,
+            ...(remember ? { remember } : {}),
             ...(thread.settings_revision !== undefined
               ? { settings_revision: thread.settings_revision }
               : {}),
           }),
         },
       );
+      rememberChoices(thread, settings, remember);
       if (selectedRef.current === thread.id)
         setDetail((current) =>
           current?.thread.id === thread.id
@@ -1225,7 +1285,37 @@ function Workspace({
   ]);
 
   return (
-    <div className="app-shell">
+    <div
+      className="app-shell"
+      onTouchStart={(event) => {
+        const t = event.touches[0];
+        gesture.current =
+          narrow &&
+          event.touches.length === 1 &&
+          (sidebarOpen || t.clientX <= 28) &&
+          !document.querySelector("dialog[open]") &&
+          !(event.target as HTMLElement).closest(
+            "textarea,input,select,pre,.table-scroll",
+          )
+            ? { x: t.clientX, y: t.clientY }
+            : null;
+      }}
+      onTouchCancel={() => {
+        gesture.current = null;
+      }}
+      onTouchEnd={(event) => {
+        const t = event.changedTouches[0];
+        const from = gesture.current;
+        gesture.current = null;
+        if (!from || !t) return;
+        const dx = t.clientX - from.x;
+        if (
+          Math.abs(dx) > 64 &&
+          Math.abs(dx) > Math.abs(t.clientY - from.y) * 2
+        )
+          setSidebarOpen(dx > 0);
+      }}
+    >
       {sidebarOpen && (
         <button
           className="sidebar-backdrop"
@@ -1233,7 +1323,13 @@ function Workspace({
           aria-label="关闭侧边栏"
         />
       )}
-      <aside className={`sidebar ${sidebarOpen ? "sidebar-open" : ""}`}>
+      <aside
+        ref={drawer}
+        id="workspace-navigation"
+        aria-label="项目与会话"
+        inert={narrow && !sidebarOpen}
+        className={`sidebar ${sidebarOpen ? "sidebar-open" : ""}`}
+      >
         <div className="sidebar-toolbar">
           <button
             className="new-conversation-button"
@@ -1272,7 +1368,17 @@ function Workspace({
         <ProjectNavigation
           hosts={hosts}
           projects={projects}
-          threads={threads}
+          threads={
+            !projectFilter &&
+            !search.trim() &&
+            sidebarView === "all" &&
+            detail?.thread.id === route.id &&
+            !detail.thread.archived &&
+            !threads.some((t) => t.id === route.id)
+              ? [...threads, detail.thread]
+              : threads
+          }
+          searching={Boolean(search.trim())}
           view={sidebarView}
           onViewChange={setSidebarView}
           onNewConversation={openNewConversation}
@@ -1318,11 +1424,14 @@ function Workspace({
           onLogout={() => void logout()}
         />
       </aside>
-      <main className="main-panel">
+      <main className="main-panel" inert={narrow && sidebarOpen}>
         <header className="topbar">
           <div className="topbar-left">
             <button
               className="icon-button mobile-menu"
+              ref={menuButton}
+              aria-controls="workspace-navigation"
+              aria-expanded={sidebarOpen}
               onClick={() => setSidebarOpen(true)}
               aria-label="打开导航"
             >
@@ -1374,6 +1483,15 @@ function Workspace({
             </div>
           </div>
           <div className="topbar-right">
+            {route.id && !route.settings && (
+              <button
+                className="icon-button mobile-compose"
+                aria-label="在当前项目新建对话"
+                onClick={() => openNewConversation()}
+              >
+                <SquarePen size={19} />
+              </button>
+            )}
             <InteractionAttention
               refreshKey={attentionRefresh}
               hosts={hosts}
@@ -1616,8 +1734,10 @@ function Workspace({
             onNewProject={() => setDialog("project")}
             onPair={() => setDialog("pair")}
             onNavigate={navigate}
-            onCreated={(thread, command) => {
+            onProjectSettings={setSettingsProject}
+            onCreated={(thread, command, settings, remember) => {
               if (removedHosts.current.has(thread.host_id)) return;
+              rememberChoices(thread, settings, remember);
               setSidebarView("all");
               setProjectFilter((current) =>
                 current && current !== thread.project_id ? null : current,
@@ -1646,7 +1766,7 @@ function Workspace({
           onSaved={(project) =>
             setProjects((current) =>
               current.map((entry) =>
-                entry.id === project.id ? project : entry,
+                entry.id === project.id ? { ...entry, ...project } : entry,
               ),
             )
           }

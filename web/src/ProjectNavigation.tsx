@@ -1,10 +1,11 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   Archive,
   ArchiveRestore,
   ChevronDown,
   ChevronRight,
+  ChevronUp,
   Folder,
   Layers,
   MessageSquarePlus,
@@ -35,6 +36,63 @@ type NavigationGroup = {
   project?: Project;
   threads: NavigationThread[];
 };
+
+const RECENT_LIMIT = 3;
+const PROJECT_LIMIT = 5;
+
+function ProjectList({
+  groups,
+  preview,
+  children,
+}: {
+  groups: NavigationGroup[];
+  preview: boolean;
+  children: (group: NavigationGroup) => ReactNode;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const id = useId();
+  const unloaded = preview
+    ? groups.filter((group) => !group.threads.length)
+    : [];
+  if (unloaded.length <= PROJECT_LIMIT) return groups.map(children);
+
+  // Keep the original ranking and every group with loaded conversations.
+  const loadedCount = groups.length - unloaded.length;
+  const other = new Set(
+    unloaded.slice(Math.max(0, PROJECT_LIMIT - loadedCount)),
+  );
+  return (
+    <>
+      {groups.filter((group) => !other.has(group)).map(children)}
+      <button
+        type="button"
+        className="other-projects-button"
+        aria-expanded={expanded}
+        aria-controls={id}
+        onClick={() => setExpanded(!expanded)}
+      >
+        {expanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+        其他 {other.size} 个项目
+      </button>
+      <div id={id} hidden={!expanded}>
+        {expanded && Array.from(other, children)}
+      </div>
+    </>
+  );
+}
+
+function toggleKey(previous: Set<string>, key: string) {
+  const next = new Set(previous);
+  if (!next.delete(key)) next.add(key);
+  return next;
+}
+
+function recentThreads(ordered: NavigationThread[], currentId: string) {
+  const preview = ordered.slice(0, RECENT_LIMIT);
+  const current = ordered.findIndex((thread) => thread.id === currentId);
+  if (current >= RECENT_LIMIT) preview[RECENT_LIMIT - 1] = ordered[current];
+  return preview;
+}
 
 function directoryKey(cwd: string, host?: Host) {
   const normalized =
@@ -194,6 +252,7 @@ export default function ProjectNavigation({
   projects,
   threads,
   selectedProjectId,
+  searching = false,
   currentThreadId,
   loading,
   loadingMore,
@@ -215,6 +274,7 @@ export default function ProjectNavigation({
   projects: Project[];
   threads: Thread[];
   selectedProjectId: string | null;
+  searching?: boolean;
   currentThreadId: string;
   loading: boolean;
   loadingMore: boolean;
@@ -234,15 +294,19 @@ export default function ProjectNavigation({
 }) {
   const [localView, setLocalView] = useState<NavigationView>("all");
   const view = controlledView ?? localView;
+  const matchingOnly = searching || view !== "all";
+  const preview = !matchingOnly && selectedProjectId === null;
+  // Collapsing a busy project in Recent must not hide search or approval results.
+  const collapseScope = searching ? `search:${view}` : view;
+  const [showAll, setShowAll] = useState<Set<string>>(new Set());
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [collapsedHosts, setCollapsedHosts] = useState<Set<string>>(new Set());
   const navigationId = useId();
-  const revealedThread = useRef<{ threadId: string; hostId: string } | null>(
+  const revealedThread = useRef<{ threadId: string; hostKey: string } | null>(
     null,
   );
-  const currentThreadHostId = threads.find(
-    (thread) => thread.id === currentThreadId,
-  )?.host_id;
+  const currentThread = threads.find((thread) => thread.id === currentThreadId);
+  const currentThreadHostId = currentThread?.host_id;
   const [menuThread, setMenuThread] = useState<string | null>(null);
   const [menuPosition, setMenuPosition] = useState({ top: 0, left: 0 });
   const [renameThread, setRenameThread] = useState<NavigationThread | null>(
@@ -255,23 +319,36 @@ export default function ProjectNavigation({
       revealedThread.current = null;
       return;
     }
-    if (!currentThreadHostId) return;
+    if (!currentThread || !currentThreadHostId) return;
+    const hostKey = `${collapseScope}:${currentThreadHostId}`;
     if (
       revealedThread.current?.threadId === currentThreadId &&
-      revealedThread.current.hostId === currentThreadHostId
+      revealedThread.current.hostKey === hostKey
     )
       return;
-    revealedThread.current = {
-      threadId: currentThreadId,
-      hostId: currentThreadHostId,
-    };
-    setCollapsedHosts((previous) => {
-      if (!previous.has(currentThreadHostId)) return previous;
-      const next = new Set(previous);
-      next.delete(currentThreadHostId);
-      return next;
-    });
-  }, [currentThreadId, currentThreadHostId]);
+    revealedThread.current = { threadId: currentThreadId, hostKey };
+    setCollapsedHosts((previous) =>
+      previous.has(hostKey) ? toggleKey(previous, hostKey) : previous,
+    );
+    // A deep link can point into a project the user previously collapsed.
+    const group = projectGroups(
+      projects.filter((project) => project.host_id === currentThreadHostId),
+      [currentThread],
+      hosts.find((host) => host.id === currentThreadHostId),
+    ).find((entry) => entry.threads.length);
+    if (!group) return;
+    const key = `${hostKey}:${group.id}`;
+    setCollapsed((previous) =>
+      previous.has(key) ? toggleKey(previous, key) : previous,
+    );
+  }, [
+    currentThreadId,
+    currentThreadHostId,
+    currentThread,
+    projects,
+    hosts,
+    collapseScope,
+  ]);
   useEffect(() => {
     if (!menuThread) return;
     const close = (event: MouseEvent) => {
@@ -314,21 +391,13 @@ export default function ProjectNavigation({
       setSavingId(null);
     }
   };
-  const toggleGroup = (key: string) =>
-    setCollapsed((previous) => {
-      const next = new Set(previous);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-  const toggleHost = (hostId: string) => {
+  const toggleGroup = (key: string) => {
     setMenuThread(null);
-    setCollapsedHosts((previous) => {
-      const next = new Set(previous);
-      if (next.has(hostId)) next.delete(hostId);
-      else next.add(hostId);
-      return next;
-    });
+    setCollapsed((previous) => toggleKey(previous, key));
+  };
+  const toggleHost = (hostKey: string) => {
+    setMenuThread(null);
+    setCollapsedHosts((previous) => toggleKey(previous, hostKey));
   };
   const selectedProject = projects.find(
     (project) => project.id === selectedProjectId,
@@ -348,8 +417,9 @@ export default function ProjectNavigation({
     (thread) =>
       threadHostIds.includes(thread.host_id) && matchesView(thread, view),
   );
-  const viewEmptyMessage =
-    view === "active"
+  const viewEmptyMessage = searching
+    ? "没有找到匹配的会话"
+    : view === "active"
       ? "没有正在运行的会话"
       : view === "waiting"
         ? "没有等待处理的会话"
@@ -429,7 +499,7 @@ export default function ProjectNavigation({
         tabIndex={0}
         onScroll={() => setMenuThread(null)}
       >
-        {view !== "all" && !hasMatchingThreads && (
+        {matchingOnly && !hasMatchingThreads && (
           <div className="sidebar-empty" role="status">
             {loading ? (
               <Spinner label="加载会话" />
@@ -456,14 +526,15 @@ export default function ProjectNavigation({
               (!selectedProjectId || project.id === selectedProjectId),
           );
           const groups = projectGroups(hostProjects, hostThreads, host).filter(
-            (group) => view === "all" || group.threads.length > 0,
+            (group) => !matchingOnly || group.threads.length > 0,
           );
           const perHost = selectedProjectId === null && !!hostPages;
           const page = perHost
             ? hostPages[hostId] || { hasMore: false, loading: false }
             : { hasMore, loading: loadingMore };
-          if (view !== "all" && !groups.length && !page.hasMore) return null;
-          const hostExpanded = !collapsedHosts.has(hostId);
+          if (matchingOnly && !groups.length && !page.hasMore) return null;
+          const hostKey = `${collapseScope}:${hostId}`;
+          const hostExpanded = !collapsedHosts.has(hostKey);
           const contentId = `${navigationId}-host-${encodeURIComponent(hostId)}`;
           return (
             <section
@@ -480,7 +551,7 @@ export default function ProjectNavigation({
                   aria-expanded={hostExpanded}
                   aria-controls={contentId}
                   title={`${hostExpanded ? "收起" : "展开"} ${hostName} 的会话`}
-                  onClick={() => toggleHost(hostId)}
+                  onClick={() => toggleHost(hostKey)}
                 >
                   {hostExpanded ? (
                     <ChevronDown size={15} />
@@ -513,274 +584,322 @@ export default function ProjectNavigation({
                 tabIndex={0}
                 onScroll={() => setMenuThread(null)}
               >
-                {groups.map((group) => {
-                  const key = `${hostId}:${group.id}`;
-                  const expanded = !collapsed.has(key);
-                  const orderedThreads = [...group.threads].sort(
-                    (first, second) =>
-                      Number(!!second.pinned) - Number(!!first.pinned),
-                  );
-                  return (
-                    <section
-                      className={`machine-project-group ${group.project?.id === selectedProjectId ? "selected-project-group" : ""}`}
-                      key={group.id}
-                      aria-label={`${group.name} 项目会话`}
-                    >
-                      <div className="project-row-with-settings">
-                        <button
-                          type="button"
-                          className="icon-button project-collapse-button"
-                          aria-label={expanded ? "收起会话" : "展开会话"}
-                          aria-expanded={expanded}
-                          title={`${expanded ? "收起" : "展开"} ${group.name} 的会话`}
-                          onClick={() => toggleGroup(key)}
-                        >
-                          {expanded ? (
-                            <ChevronDown size={15} />
-                          ) : (
-                            <ChevronRight size={15} />
-                          )}
-                        </button>
-                        {group.project ? (
+                <ProjectList groups={groups} preview={preview}>
+                  {(group) => {
+                    const key = `${hostKey}:${group.id}`;
+                    const orderedThreads = [...group.threads].sort(
+                      (first, second) =>
+                        Number(!!second.pinned) - Number(!!first.pinned),
+                    );
+                    const loaded = orderedThreads.length;
+                    const total = matchingOnly
+                      ? loaded
+                      : Math.max(group.project?.thread_count ?? 0, loaded);
+                    const canExpand = preview && loaded > RECENT_LIMIT;
+                    const showingAll = showAll.has(key);
+                    const visibleThreads =
+                      canExpand && !showingAll
+                        ? recentThreads(orderedThreads, currentThreadId)
+                        : orderedThreads;
+                    const moreInProject =
+                      preview && group.project && loaded > 0 && loaded < total;
+                    const loadOnExpand = preview && !loaded && total > 0;
+                    const expanded = !loadOnExpand && !collapsed.has(key);
+                    const listId = `${contentId}-${encodeURIComponent(group.id)}`;
+                    return (
+                      <section
+                        className={`machine-project-group ${group.project?.id === selectedProjectId ? "selected-project-group" : ""}`}
+                        key={group.id}
+                        aria-label={`${group.name} 项目会话`}
+                      >
+                        <div className="project-row-with-settings">
                           <button
-                            title={`${group.cwd} · 点击筛选此项目`}
-                            aria-label={`${group.name} · ${group.cwd}`}
-                            className={`project-row ${group.project.id === selectedProjectId ? "expanded" : ""}`}
-                            aria-pressed={
-                              group.project.id === selectedProjectId
-                            }
-                            onClick={() =>
-                              onFilter(
-                                selectedProjectId === group.project!.id
-                                  ? null
-                                  : group.project!.id,
-                              )
-                            }
+                            type="button"
+                            className="icon-button project-collapse-button"
+                            aria-label={expanded ? "收起会话" : "展开会话"}
+                            aria-expanded={expanded}
+                            title={`${loadOnExpand ? "加载" : expanded ? "收起" : "展开"} ${group.name} 的会话`}
+                            onClick={() => {
+                              if (loadOnExpand && group.project) {
+                                if (collapsed.has(key)) toggleGroup(key);
+                                onFilter(group.project.id);
+                              } else toggleGroup(key);
+                            }}
                           >
-                            <Folder size={15} />
-                            <span>
-                              <strong>{group.name}</strong>
-                            </span>
-                            <em
-                              title={
-                                view === "all"
-                                  ? `已加载 ${group.threads.length} 个会话，项目共 ${Math.max(group.project.thread_count, group.threads.length)} 个`
-                                  : `此视图已加载 ${group.threads.length} 个会话`
+                            {expanded ? (
+                              <ChevronDown size={15} />
+                            ) : (
+                              <ChevronRight size={15} />
+                            )}
+                          </button>
+                          {group.project ? (
+                            <button
+                              title={`${group.cwd} · 点击筛选此项目`}
+                              aria-label={`${group.name} · ${group.cwd}`}
+                              className={`project-row ${group.project.id === selectedProjectId ? "expanded" : ""}`}
+                              aria-pressed={
+                                group.project.id === selectedProjectId
+                              }
+                              onClick={() =>
+                                onFilter(
+                                  selectedProjectId === group.project!.id
+                                    ? null
+                                    : group.project!.id,
+                                )
                               }
                             >
-                              {view === "all"
-                                ? Math.max(
-                                    group.project.thread_count,
-                                    group.threads.length,
-                                  )
-                                : group.threads.length}
-                            </em>
-                          </button>
-                        ) : (
-                          <div
-                            className="directory-group-heading"
-                            title={group.cwd || "未归属项目"}
-                          >
-                            <Folder size={15} />
-                            <span>
-                              <strong>{group.name}</strong>
-                            </span>
-                            <em>{group.threads.length}</em>
-                          </div>
-                        )}
-                        {group.project && onNewConversation && (
-                          <button
-                            className="icon-button project-new-button"
-                            aria-label={`在 ${group.name} 新建对话`}
-                            title="新建对话"
-                            onClick={() => onNewConversation(group.project!)}
-                          >
-                            <MessageSquarePlus size={15} />
-                          </button>
-                        )}
-                        {group.project && onSettings && (
-                          <button
-                            className="icon-button project-settings-button"
-                            aria-label={`${group.name} 项目默认设置`}
-                            title="项目默认设置"
-                            onClick={() => onSettings(group.project!)}
-                          >
-                            <Settings2 size={15} />
-                          </button>
-                        )}
-                      </div>
-                      {expanded && (
-                        <div className="project-thread-list">
-                          {orderedThreads.map((thread) => (
-                            <div
-                              className="thread-row-with-menu"
-                              key={thread.id}
-                            >
-                              <a
-                                href={`/tasks/${thread.id}`}
-                                className={`thread-row ${thread.id === currentThreadId ? "selected" : ""}`}
-                                title={`${threadLabel(thread)}${threadActivity(thread) ? ` · ${threadActivity(thread)}` : ""}`}
-                                aria-current={
-                                  thread.id === currentThreadId
-                                    ? "page"
-                                    : undefined
+                              <Folder size={15} />
+                              <span>
+                                <strong>{group.name}</strong>
+                              </span>
+                              <em
+                                title={
+                                  matchingOnly
+                                    ? `此视图已加载 ${loaded} 个会话`
+                                    : `已加载 ${loaded} 个会话，项目共 ${total} 个`
                                 }
-                                onClick={(event) => {
-                                  event.preventDefault();
-                                  onNavigate(thread.id);
-                                }}
                               >
-                                <span
-                                  className={`thread-dot status-${thread.status}`}
-                                  aria-hidden="true"
-                                />
-                                <span className="thread-text">
-                                  <strong>{threadLabel(thread)}</strong>
-                                </span>
-                                {threadActivity(thread) && (
-                                  <span
-                                    className={`thread-state status-${thread.status}`}
-                                  >
-                                    {threadActivity(thread)}
-                                  </span>
-                                )}
-                                {thread.pinned && (
-                                  <Pin
-                                    className="thread-pin"
-                                    size={12}
-                                    aria-label="已置顶"
-                                  />
-                                )}
-                              </a>
-                              {onThreadUpdate && (
-                                <details
-                                  className="thread-menu"
-                                  open={menuThread === thread.id}
+                                {total}
+                              </em>
+                            </button>
+                          ) : (
+                            <div
+                              className="directory-group-heading"
+                              title={group.cwd || "未归属项目"}
+                            >
+                              <Folder size={15} />
+                              <span>
+                                <strong>{group.name}</strong>
+                              </span>
+                              <em>{group.threads.length}</em>
+                            </div>
+                          )}
+                          {group.project && onNewConversation && (
+                            <button
+                              className="icon-button project-new-button"
+                              aria-label={`在 ${group.name} 新建对话`}
+                              title="新建对话"
+                              onClick={() => onNewConversation(group.project!)}
+                            >
+                              <MessageSquarePlus size={15} />
+                            </button>
+                          )}
+                          {group.project && onSettings && (
+                            <button
+                              className="icon-button project-settings-button"
+                              aria-label={`${group.name} 项目默认设置`}
+                              title="项目默认设置"
+                              onClick={() => onSettings(group.project!)}
+                            >
+                              <Settings2 size={15} />
+                            </button>
+                          )}
+                        </div>
+                        {expanded && (
+                          <div className="project-thread-list" id={listId}>
+                            {visibleThreads.map((thread) => (
+                              <div
+                                className="thread-row-with-menu"
+                                key={thread.id}
+                              >
+                                <a
+                                  href={`/tasks/${thread.id}`}
+                                  className={`thread-row ${thread.id === currentThreadId ? "selected" : ""}`}
+                                  title={`${threadLabel(thread)}${threadActivity(thread) ? ` · ${threadActivity(thread)}` : ""}`}
+                                  aria-current={
+                                    thread.id === currentThreadId
+                                      ? "page"
+                                      : undefined
+                                  }
+                                  onClick={(event) => {
+                                    event.preventDefault();
+                                    onNavigate(thread.id);
+                                  }}
                                 >
-                                  <summary
-                                    aria-label={`${threadLabel(thread)} 会话操作`}
-                                    aria-expanded={menuThread === thread.id}
-                                    onClick={(event) => {
-                                      event.preventDefault();
-                                      const box =
-                                        event.currentTarget.getBoundingClientRect();
-                                      setMenuPosition({
-                                        top: Math.max(
-                                          8,
-                                          Math.min(
-                                            box.bottom + 4,
-                                            window.innerHeight - 210,
+                                  <span
+                                    className={`thread-dot status-${thread.status}`}
+                                    aria-hidden="true"
+                                  />
+                                  <span className="thread-text">
+                                    <strong>{threadLabel(thread)}</strong>
+                                  </span>
+                                  {threadActivity(thread) && (
+                                    <span
+                                      className={`thread-state status-${thread.status}`}
+                                    >
+                                      {threadActivity(thread)}
+                                    </span>
+                                  )}
+                                  {thread.pinned && (
+                                    <Pin
+                                      className="thread-pin"
+                                      size={12}
+                                      aria-label="已置顶"
+                                    />
+                                  )}
+                                </a>
+                                {onThreadUpdate && (
+                                  <details
+                                    className="thread-menu"
+                                    open={menuThread === thread.id}
+                                  >
+                                    <summary
+                                      aria-label={`${threadLabel(thread)} 会话操作`}
+                                      aria-expanded={menuThread === thread.id}
+                                      onClick={(event) => {
+                                        event.preventDefault();
+                                        const box =
+                                          event.currentTarget.getBoundingClientRect();
+                                        setMenuPosition({
+                                          top: Math.max(
+                                            8,
+                                            Math.min(
+                                              box.bottom + 4,
+                                              window.innerHeight - 210,
+                                            ),
                                           ),
-                                        ),
-                                        left: Math.max(8, box.right - 205),
-                                      });
-                                      setMenuThread(
-                                        menuThread === thread.id
-                                          ? null
-                                          : thread.id,
+                                          left: Math.max(8, box.right - 205),
+                                        });
+                                        setMenuThread(
+                                          menuThread === thread.id
+                                            ? null
+                                            : thread.id,
+                                        );
+                                        setUpdateError("");
+                                      }}
+                                    >
+                                      <MoreHorizontal size={16} />
+                                    </summary>
+                                    {menuThread === thread.id &&
+                                      createPortal(
+                                        <div
+                                          className="thread-menu-popover"
+                                          style={menuPosition}
+                                        >
+                                          <button
+                                            type="button"
+                                            disabled={!!savingId}
+                                            onClick={() =>
+                                              void updateThread(thread, {
+                                                pinned: !thread.pinned,
+                                              })
+                                            }
+                                          >
+                                            {thread.pinned ? (
+                                              <PinOff size={14} />
+                                            ) : (
+                                              <Pin size={14} />
+                                            )}
+                                            {thread.pinned
+                                              ? "取消置顶"
+                                              : "置顶会话"}
+                                          </button>
+                                          <button
+                                            type="button"
+                                            disabled={!!savingId}
+                                            onClick={() => {
+                                              setRenameThread(thread);
+                                              setMenuThread(null);
+                                              setUpdateError("");
+                                            }}
+                                          >
+                                            <Pencil size={14} />
+                                            重命名
+                                          </button>
+                                          <button
+                                            type="button"
+                                            disabled={!!savingId}
+                                            onClick={() =>
+                                              void updateThread(thread, {
+                                                archived: !thread.archived,
+                                              })
+                                            }
+                                          >
+                                            {thread.archived ? (
+                                              <ArchiveRestore size={14} />
+                                            ) : (
+                                              <Archive size={14} />
+                                            )}
+                                            {thread.archived
+                                              ? "恢复会话"
+                                              : "归档会话"}
+                                          </button>
+                                          {!thread.archived && (
+                                            <p>
+                                              归档后，正在运行的任务会继续执行。
+                                            </p>
+                                          )}
+                                        </div>,
+                                        document.body,
+                                      )}
+                                  </details>
+                                )}
+                              </div>
+                            ))}
+                            {(canExpand || moreInProject) && (
+                              <div className="project-thread-actions">
+                                {canExpand && (
+                                  <button
+                                    type="button"
+                                    aria-expanded={showingAll}
+                                    aria-controls={listId}
+                                    onClick={() => {
+                                      setMenuThread(null);
+                                      setShowAll((previous) =>
+                                        toggleKey(previous, key),
                                       );
-                                      setUpdateError("");
                                     }}
                                   >
-                                    <MoreHorizontal size={16} />
-                                  </summary>
-                                  {menuThread === thread.id &&
-                                    createPortal(
-                                      <div
-                                        className="thread-menu-popover"
-                                        style={menuPosition}
-                                      >
-                                        <button
-                                          type="button"
-                                          disabled={!!savingId}
-                                          onClick={() =>
-                                            void updateThread(thread, {
-                                              pinned: !thread.pinned,
-                                            })
-                                          }
-                                        >
-                                          {thread.pinned ? (
-                                            <PinOff size={14} />
-                                          ) : (
-                                            <Pin size={14} />
-                                          )}
-                                          {thread.pinned
-                                            ? "取消置顶"
-                                            : "置顶会话"}
-                                        </button>
-                                        <button
-                                          type="button"
-                                          disabled={!!savingId}
-                                          onClick={() => {
-                                            setRenameThread(thread);
-                                            setMenuThread(null);
-                                            setUpdateError("");
-                                          }}
-                                        >
-                                          <Pencil size={14} />
-                                          重命名
-                                        </button>
-                                        <button
-                                          type="button"
-                                          disabled={!!savingId}
-                                          onClick={() =>
-                                            void updateThread(thread, {
-                                              archived: !thread.archived,
-                                            })
-                                          }
-                                        >
-                                          {thread.archived ? (
-                                            <ArchiveRestore size={14} />
-                                          ) : (
-                                            <Archive size={14} />
-                                          )}
-                                          {thread.archived
-                                            ? "恢复会话"
-                                            : "归档会话"}
-                                        </button>
-                                        {!thread.archived && (
-                                          <p>
-                                            归档后，正在运行的任务会继续执行。
-                                          </p>
-                                        )}
-                                      </div>,
-                                      document.body,
+                                    {showingAll ? (
+                                      <ChevronUp size={14} />
+                                    ) : (
+                                      <ChevronDown size={14} />
                                     )}
-                                </details>
-                              )}
-                            </div>
-                          ))}
-                          {!group.threads.length &&
-                            group.project?.id === selectedProjectId && (
-                              <p className="project-conversation-empty">
-                                {loading || page.loading ? (
-                                  <Spinner label="加载会话" />
-                                ) : view !== "all" ? (
-                                  "当前视图没有会话"
-                                ) : group.project?.thread_count ? (
-                                  "选择项目以加载会话"
-                                ) : (
-                                  "此项目还没有会话"
+                                    {showingAll
+                                      ? "收起"
+                                      : `展开 ${loaded - RECENT_LIMIT} 条`}
+                                  </button>
                                 )}
-                              </p>
+                                {moreInProject && (
+                                  <button
+                                    type="button"
+                                    title={`已加载 ${loaded} 条，还有 ${total - loaded} 条未加载，点击筛选此项目`}
+                                    onClick={() => onFilter(group.project!.id)}
+                                  >
+                                    查看全部 {total} 条
+                                    <ChevronRight size={13} />
+                                  </button>
+                                )}
+                              </div>
                             )}
-                        </div>
-                      )}
-                    </section>
-                  );
-                })}
-                {!groups.length && view === "all" && (
+                            {!group.threads.length &&
+                              group.project?.id === selectedProjectId && (
+                                <p className="project-conversation-empty">
+                                  {loading || page.loading ? (
+                                    <Spinner label="加载会话" />
+                                  ) : view !== "all" ? (
+                                    "当前视图没有会话"
+                                  ) : group.project?.thread_count ? (
+                                    "选择项目以加载会话"
+                                  ) : (
+                                    "此项目还没有会话"
+                                  )}
+                                </p>
+                              )}
+                          </div>
+                        )}
+                      </section>
+                    );
+                  }}
+                </ProjectList>
+                {!groups.length && !matchingOnly && (
                   <div className="sidebar-empty">
                     {loading || page.loading ? (
                       <Spinner label="加载会话" />
                     ) : (
                       <>
                         <Folder size={22} />
-                        <p>
-                          {view === "all"
-                            ? "这里还没有会话"
-                            : "当前视图没有会话"}
-                        </p>
+                        <p>这里还没有会话</p>
                       </>
                     )}
                   </div>
@@ -798,7 +917,7 @@ export default function ProjectNavigation({
                   >
                     {page.loading ? (
                       <Spinner label="加载中" />
-                    ) : view !== "all" && !groups.length ? (
+                    ) : matchingOnly && !groups.length ? (
                       `加载 ${hostName} 的更多会话`
                     ) : (
                       "加载更多会话"
@@ -809,7 +928,7 @@ export default function ProjectNavigation({
             </section>
           );
         })}
-        {!threadHostIds.length && view === "all" && (
+        {!threadHostIds.length && !matchingOnly && (
           <div className="sidebar-empty">
             {loading ? (
               <Spinner label="加载会话" />

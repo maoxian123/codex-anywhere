@@ -34,6 +34,10 @@ export type ExecutionSettings = {
   network_access?: boolean;
   service_tier?: "default" | "fast" | null;
 };
+export type RememberSettings = {
+  model?: "selected" | "default";
+  permissions?: "selected" | "default";
+};
 export type NativeExecutionSettings = Omit<
   {
     [Key in keyof ExecutionSettings]?: ExecutionSettings[Key] | null;
@@ -141,6 +145,7 @@ export type Project = {
   updated_at: string;
   last_activity_at?: string;
   execution_settings?: ExecutionSettings;
+  recent_settings?: ExecutionSettings;
 };
 export type DesktopRegistration = {
   status:

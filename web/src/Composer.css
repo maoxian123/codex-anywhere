@@ -164,19 +164,6 @@
   border-radius: 50%;
 }
 
-.composer-settings > summary {
-  min-height: 40px;
-  font-size: 12px;
-  padding: 7px 9px;
-}
-
-.composer-settings > summary > .composer-effort {
-  flex-shrink: 0;
-  color: #b4c5ca;
-  padding-left: 7px;
-  border-left: 1px solid #40545a;
-}
-
 .composer-runtime-summary {
   display: flex;
   flex: 1;
@@ -289,15 +276,6 @@
 .execution-service-tier small {
   font-size: 11px;
   color: #a4b5bf;
-}
-
-.composer-model-label {
-  min-width: 0;
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-size: 12px;
-  color: #a6b9c2;
 }
 
 .composer-context-line {
@@ -444,10 +422,6 @@
     flex-basis: 100%;
   }
 
-  .composer-settings > summary {
-    min-height: 44px;
-  }
-
   .composer-service-tier-select select {
     min-height: 44px;
   }
@@ -464,5 +438,375 @@
   .composer-mode {
     font-size: 11px;
     margin-left: 4px;
+  }
+}
+
+/* Full-size native selects sit directly over the compact, touchable labels. */
+.composer {
+  container-type: inline-size;
+}
+.composer-runtime-summary {
+  gap: 3px;
+  justify-content: flex-start;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.quick-fields {
+  display: contents;
+}
+.quick-fields > label,
+.composer-runtime-summary .composer-service-tier-control {
+  display: flex;
+  position: relative;
+  align-items: center;
+  justify-content: center;
+  flex: 0 1 auto;
+  min-width: 0;
+  gap: 5px;
+  color: #c3d2d8;
+  padding: 0 8px;
+  border-radius: 9px;
+  min-height: 36px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.quick-fields > label:first-child {
+  font-weight: 550;
+  color: #e1ebee;
+  background: #293c44;
+}
+.quick-fields > label.is-full-access,
+.access-notice {
+  color: #f3be87;
+}
+.quick-fields > label.is-full-access {
+  background: #493528;
+}
+.quick-fields > label > span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.quick-fields > label > svg:last-of-type {
+  color: #94a9b3;
+}
+.quick-fields > label:first-child > svg:first-of-type {
+  color: var(--teal);
+}
+.quick-fields > label:not(:has(:disabled)):hover,
+.composer-service-tier-control:not(:has(:disabled)):hover {
+  background: #31464e;
+}
+.quick-fields > label:focus-within,
+.composer-runtime-summary .composer-service-tier-control:focus-within {
+  outline: 2px solid var(--teal);
+  outline-offset: 1px;
+}
+.quick-fields select,
+.composer-runtime-summary .composer-service-tier-select,
+.composer-runtime-summary .composer-service-tier-select select {
+  position: absolute;
+  opacity: 0;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  min-width: 0;
+  cursor: pointer;
+  font-size: 16px;
+}
+.quick-fields select:disabled,
+.composer-service-tier-select select:disabled {
+  cursor: not-allowed;
+}
+.composer-runtime-summary .thread-service-tier-control {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.composer-runtime-summary .composer-service-tier {
+  background: none;
+  color: #bcd3ca;
+  font-size: 13px;
+  border: none;
+  padding: 0;
+  max-width: 100%;
+  gap: 5px;
+  white-space: nowrap;
+  display: flex;
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+.composer-runtime-summary .composer-service-tier > span:not(.sr-only) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.composer-runtime-summary .composer-service-tier.is-accelerated {
+  color: #f3d396;
+}
+.composer-runtime-summary .composer-service-tier.is-unknown {
+  color: #a6b6bd;
+}
+.composer-runtime-summary .quick-settings {
+  order: 2;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+}
+.settings-source {
+  color: #a7d2c3;
+}
+.composer-context-line {
+  font-size: 12px;
+}
+.composer .quick-fields > label:has(select:disabled) {
+  cursor: default;
+}
+.composer-runtime-summary > .inline-error {
+  order: 4;
+  flex-basis: 100%;
+}
+.composer-runtime-summary:has(> .inline-error) {
+  flex-wrap: wrap;
+}
+.modal .thread-execution-controls {
+  padding: 0;
+  border: 0;
+}
+.modal .execution-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 12px;
+}
+.modal .execution-fields > label {
+  font-size: 13px;
+  color: #b1c6ce;
+}
+.modal .execution-fields > label:nth-child(3),
+.modal .execution-advanced {
+  grid-column: 1/-1;
+}
+.modal .execution-fields select {
+  min-height: 44px;
+  padding: 8px;
+  background: #142127;
+  border-color: #39505b;
+  color: var(--text);
+  font-size: 14px;
+}
+.modal .execution-advanced summary {
+  display: flex;
+  width: 100%;
+  min-height: 40px;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--teal);
+}
+.modal .execution-advanced > div {
+  position: static;
+  background: var(--bg);
+  border-color: var(--border);
+  padding: 6px 12px;
+  box-shadow: none;
+  min-width: 0;
+}
+.modal .execution-advanced .checkbox-label {
+  min-height: 38px;
+  font-size: 14px;
+}
+.modal .execution-advanced input {
+  height: 17px;
+  width: 17px;
+  accent-color: var(--teal);
+}
+.modal .runtime-settings-editor {
+  padding-right: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.modal .runtime-refresh {
+  position: static;
+  align-self: flex-end;
+  height: 36px;
+  width: auto;
+  gap: 6px;
+}
+.modal .runtime-refresh::after {
+  content: "刷新模型列表";
+  font-size: 13px;
+}
+.modal .execution-status {
+  font-size: 13px;
+  color: #acc3cd;
+}
+.modal .effective-settings {
+  max-width: 100%;
+  white-space: normal;
+}
+.recent-controls {
+  border-top: 1px solid #36464e;
+  padding: 14px 0 8px;
+}
+.recent-controls p {
+  font-size: 13px;
+  color: #a1b7c1;
+}
+.recent-controls > div {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+.modal .recent-controls .button {
+  font-size: 13px;
+  padding: 8px 12px;
+}
+@container (max-width:735px) {
+  .composer-toolbar {
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 4px 8px 8px;
+  }
+  .composer-runtime-summary {
+    order: 3;
+    flex-basis: 100%;
+    border-top: 1px solid #ffffff12;
+    padding-top: 5px;
+    margin-top: 3px;
+  }
+  .quick-settings {
+    margin-left: auto;
+  }
+  .quick-fields > label,
+  .composer-runtime-summary .composer-service-tier-control {
+    min-height: 42px;
+  }
+}
+@container (max-width:510px) {
+  .quick-fields > label > svg:first-child {
+    display: none;
+  }
+  .quick-fields > label,
+  .composer-runtime-summary .composer-service-tier-control {
+    font-size: 12px;
+    padding-inline: 5px;
+    gap: 2px;
+    min-height: 44px;
+  }
+  .composer-runtime-summary .composer-service-tier {
+    font-size: 12px;
+    gap: 2px;
+  }
+  .composer-runtime-summary .quick-settings {
+    height: 44px;
+    width: 34px;
+  }
+  .quick-fields label:nth-child(3) {
+    flex-shrink: 0;
+  }
+  .composer-runtime-summary .thread-service-tier-control {
+    max-width: 18%;
+  }
+  .composer-tools {
+    flex: 0 0 auto;
+    gap: 0;
+  }
+}
+@container (max-width:369px) {
+  .quick-fields > label > svg:last-of-type {
+    width: 11px;
+  }
+  .quick-fields > label:nth-child(2) > svg:last-of-type {
+    display: none;
+  }
+  .quick-fields > label:not(:first-child) {
+    background-color: #ffffff08;
+  }
+  .quick-fields > label.is-full-access {
+    background-color: #493528;
+  }
+  .quick-fields > label:nth-child(2) {
+    min-width: 42px;
+  }
+
+  .composer-runtime-summary {
+    gap: 1px;
+  }
+  .composer-runtime-summary .composer-service-tier > svg {
+    display: none;
+  }
+  .composer-runtime-summary .composer-service-tier-control {
+    padding-inline: 4px;
+  }
+
+  .composer-runtime-summary .quick-settings {
+    width: 30px;
+  }
+  .composer-tools .icon-button {
+    width: 38px;
+  }
+  .composer-steer-button {
+    padding-inline: 6px;
+  }
+  .composer-actions {
+    margin-left: auto;
+    gap: 2px;
+  }
+  .composer-toolbar {
+    padding-inline: 6px;
+  }
+}
+@container (max-width:315px) {
+  .quick-fields > label > svg:last-of-type {
+    display: none;
+  }
+  .quick-fields > label,
+  .composer-runtime-summary .composer-service-tier-control {
+    padding-inline: 4px;
+  }
+  .quick-fields > label:first-child {
+    margin-right: 2px;
+  }
+  .composer-runtime-summary .thread-service-tier-control {
+    min-width: 32px;
+  }
+}
+@media (max-width: 680px) {
+  .modal .execution-fields select {
+    font-size: 16px;
+  }
+  .modal .execution-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 680px) {
+  .modal:has(.thread-execution-controls) {
+    max-height: calc(100dvh - 24px);
+    padding: 16px;
+  }
+  .modal:has(.thread-execution-controls) .modal-header {
+    margin-bottom: 12px;
+  }
+  .modal:has(.thread-execution-controls) .modal-actions {
+    margin-top: 12px;
+    position: sticky;
+    bottom: -16px;
+    background: #19252c;
+    padding: 8px 0 12px;
+  }
+  .modal .recent-controls .button {
+    min-height: 44px;
+  }
+  .modal .execution-status .text-button {
+    font-size: 13px;
+  }
+  .modal .thread-execution-controls .execution-fields {
+    gap: 8px;
+  }
+  .modal .runtime-refresh {
+    min-height: 40px;
   }
 }

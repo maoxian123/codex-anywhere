@@ -11,7 +11,6 @@ import {
   LoaderCircle,
   Plus,
   Search,
-  Settings2,
   Square,
   X,
 } from "lucide-react";
@@ -22,12 +21,18 @@ import {
   ThreadExecutionControls,
   ThreadServiceTierControl,
 } from "./ExecutionControls";
-import { permissionLabel, settingsLabel } from "./execution-settings";
+import { useRuntimeCapabilities } from "./useRuntimeCapabilities";
+import {
+  permissionLabel,
+  serviceTierSummary,
+  settingsLabel,
+} from "./execution-settings";
 import type {
   Asset,
   Host,
   Project,
   ExecutionSettings,
+  RememberSettings,
   MessagePayload,
   MessageQueueState,
   Reference,
@@ -321,10 +326,15 @@ type ComposerProps = {
   onNavigate: (id: string, item?: string) => void;
   host?: Host;
   project?: Project;
-  onSettingsChange?: (settings: ExecutionSettings) => Promise<void>;
+  onSettingsChange?: (
+    settings: ExecutionSettings,
+    remember?: RememberSettings,
+  ) => Promise<void>;
   onProjectSettings?: (project: Project) => void;
   draftScope?: string;
-  hideSettings?: boolean;
+  runtime?: ReturnType<typeof useRuntimeCapabilities>;
+  settingsLocked?: boolean;
+  settingsHint?: string;
   autoFocus?: boolean;
   queue?: MessageQueueState;
   onQueueChange?: () => void | Promise<void>;
@@ -350,11 +360,18 @@ function ComposerInput({
   onSettingsChange,
   onProjectSettings,
   draftScope = "",
-  hideSettings = false,
+  runtime,
+  settingsLocked,
+  settingsHint,
   autoFocus = false,
   queue,
   onQueueChange,
 }: ComposerProps) {
+  const ownRuntime = useRuntimeCapabilities(
+    runtime ? undefined : host,
+    thread.cwd,
+  );
+  const capabilities = runtime || ownRuntime;
   const [draft, setDraft] = useState(() =>
     readComposerDraft(thread.id, draftScope),
   );
@@ -413,7 +430,17 @@ function ComposerInput({
     thread.history_loaded !== false &&
     thread.status !== "importing" &&
     !(thread.status === "idle" && thread.history_stale);
-  const ready = hostOnline && thread.status !== "starting" && historyReady;
+  const ready =
+    hostOnline &&
+    thread.status !== "starting" &&
+    historyReady &&
+    !runtime?.loading;
+  const tier = serviceTierSummary(
+    thread.execution_settings,
+    thread.effective_settings,
+    capabilities.value?.defaults,
+    thread.id.startsWith("new:"),
+  );
   const pendingSettings =
     (thread.settings_revision ?? 0) > (thread.effective_settings_revision ?? 0);
   const nextSettings = {
@@ -885,50 +912,20 @@ function ComposerInput({
             </button>
           </div>
           <div className="composer-runtime-summary">
-            {!hideSettings && (
-              <details className="composer-settings">
-                <summary
-                  aria-label="运行设置"
-                  title={settingsLabel({
-                    ...thread.effective_settings,
-                    ...thread.execution_settings,
-                  })}
-                >
-                  <Settings2 size={14} />
-                  <span>
-                    {pendingSettings ? "下次：" : ""}
-                    {nextSettings.model || "默认模型"}
-                  </span>
-                  <span className="composer-effort">
-                    {nextSettings.effort || "默认强度"}
-                  </span>
-                  {(settingsSaving ||
-                    (thread.settings_revision ?? 0) >
-                      (thread.effective_settings_revision ?? 0)) && (
-                    <i title={settingsSaving ? "保存设置中" : "下次执行生效"} />
-                  )}
-                </summary>
-                <div className="composer-settings-panel">
-                  <ThreadExecutionControls
-                    thread={thread}
-                    host={host}
-                    project={project}
-                    onSave={onSettingsChange}
-                    onProjectSettings={onProjectSettings}
-                    onBusyChange={setSettingsSaving}
-                    hideServiceTier
-                    disabled={settingsSaving || sending}
-                  />
-                </div>
-              </details>
-            )}
-            {hideSettings && (
-              <span className="composer-model-label">
-                {nextSettings.model || "默认模型"} ·{" "}
-                {nextSettings.effort || "默认强度"}
-              </span>
-            )}
+            <ThreadExecutionControls
+              inline
+              thread={thread}
+              host={host}
+              project={project}
+              providedRuntime={capabilities}
+              onSave={onSettingsChange}
+              onProjectSettings={onProjectSettings}
+              onBusyChange={setSettingsSaving}
+              hideServiceTier
+              disabled={settingsLocked || settingsSaving || sending}
+            />
             <ThreadServiceTierControl
+              providedRuntime={capabilities}
               thread={thread}
               host={
                 host
@@ -940,7 +937,7 @@ function ComposerInput({
                       online: hostOnline,
                     }
               }
-              disabled={settingsSaving || sending}
+              disabled={settingsLocked || settingsSaving || sending}
               onSave={onSettingsChange}
               onBusyChange={setSettingsSaving}
             />
@@ -1009,7 +1006,17 @@ function ComposerInput({
         </div>
       </div>
       <div className="composer-context-line">
-        <span title={settingsLabel(thread.effective_settings)}>
+        {settingsHint && (
+          <span className="settings-source">{settingsHint}</span>
+        )}
+        <span
+          className={
+            nextSettings.sandbox_mode === "danger-full-access"
+              ? "access-notice"
+              : ""
+          }
+          title={settingsLabel(thread.effective_settings)}
+        >
           {thread.id.startsWith("new:") ? "发送权限：" : "当前权限："}
           {permissionLabel(
             thread.id.startsWith("new:")
@@ -1017,6 +1024,9 @@ function ComposerInput({
               : thread.effective_settings,
           )}
         </span>
+        {tier.pending && !thread.id.startsWith("new:") && (
+          <span className="composer-pending-settings">{tier.text}</span>
+        )}
         {pendingSettings && (
           <span
             className="composer-pending-settings"
@@ -1036,7 +1046,9 @@ function ComposerInput({
               ? "设备离线，重新连接后可发送消息"
               : !historyReady
                 ? "正在导入本机会话历史，完成后可继续原会话。"
-                : "正在启动 Codex 会话…"}
+                : runtime?.loading
+                  ? "正在读取模型与权限…"
+                  : "正在启动 Codex 会话…"}
           </span>
         </div>
       )}

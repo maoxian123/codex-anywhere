@@ -10,6 +10,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import NewConversation from "./NewConversation";
+import { newSettings, withRecentSettings } from "./new-settings";
 import { pendingConversation, startConversation } from "./conversation-start";
 import { readComposerDraft } from "./composer-drafts";
 import type { Host, MessagePayload, Project, Thread } from "./types";
@@ -406,4 +407,290 @@ test("a known failed creation can be explicitly abandoned without discarding the
   fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
   await waitFor(() => assert.equal(creations, 2));
   await screen.findByRole("button", { name: "开始另一条新对话" });
+});
+
+const choices = {
+  defaults: {
+    model: "sol",
+    effort: "ultra",
+    sandbox_mode: "danger-full-access",
+    approval_policy: "never",
+  },
+  models: [
+    {
+      id: "sol",
+      model: "sol",
+      displayName: "Sol",
+      supportedReasoningEfforts: [{ reasoningEffort: "low" }],
+    },
+    {
+      id: "astra",
+      model: "astra",
+      displayName: "Astra",
+      isDefault: true,
+      supportedReasoningEfforts: [
+        { reasoningEffort: "high" },
+        { reasoningEffort: "ultra" },
+      ],
+      defaultReasoningEffort: "high",
+    },
+  ],
+};
+test("prefer native recommendation over pinned CLI model without copying native permissions", () => {
+  assert.deepEqual(newSettings(project("p1"), choices).settings, {
+    model: "astra",
+  });
+  const changed = withRecentSettings(
+    project("p1"),
+    "h1",
+    "p1",
+    {
+      model: "sol",
+      effort: "high",
+      sandbox_mode: "read-only",
+      approval_policy: "on-request",
+      network_access: false,
+    },
+    { model: "selected", permissions: "selected" },
+  );
+  assert.deepEqual(newSettings(changed, choices).settings, {
+    model: "sol",
+    effort: "low",
+    sandbox_mode: "read-only",
+    approval_policy: "on-request",
+    network_access: false,
+  });
+  assert.deepEqual(
+    newSettings(
+      {
+        ...changed,
+        execution_settings: {
+          model: "astra",
+          sandbox_mode: "workspace-write",
+          approval_policy: "on-request",
+        },
+      },
+      choices,
+    ).settings,
+    {
+      model: "astra",
+      sandbox_mode: "workspace-write",
+      approval_policy: "on-request",
+    },
+  );
+  assert.deepEqual(
+    newSettings(
+      withRecentSettings(
+        changed,
+        "h1",
+        "p1",
+        {},
+        { model: "default", permissions: "default" },
+      ),
+      choices,
+    ).settings,
+    { model: "astra" },
+  );
+});
+test("hidden models and newly restricted permissions fall back without crossing projects or nodes", () => {
+  const value = {
+    model: "hidden",
+    sandbox_mode: "danger-full-access",
+    approval_policy: "never",
+    network_access: true,
+  };
+  const remember = { model: "selected", permissions: "selected" } as const;
+  const changed = withRecentSettings(
+    project("p1"),
+    "h1",
+    "p1",
+    value,
+    remember,
+  );
+  const actual = newSettings(changed, {
+    ...choices,
+    models: [
+      ...choices.models,
+      { id: "hidden", model: "hidden", displayName: "hidden", hidden: true },
+    ],
+    constraints: { sandbox_modes: ["workspace-write"] },
+  });
+  assert.deepEqual(actual.settings, { model: "astra" });
+  assert.equal(actual.notices.length, 2);
+  assert.deepEqual(
+    withRecentSettings(project("p2"), "h1", "p1", value, remember)
+      .recent_settings,
+    { model: "hidden" },
+  );
+  assert.equal(
+    withRecentSettings(project("p2"), "other", "p2", value, remember)
+      .recent_settings,
+    undefined,
+  );
+  assert.deepEqual(newSettings(changed, null).settings, {});
+});
+test("new conversations post the visible recommendation and only remember explicit changes", async () => {
+  const requests: Record<string, unknown>[] = [];
+  globalThis.fetch = async (input, init) => {
+    const path = String(input);
+    if (path.includes("/capabilities")) return json({ capabilities: choices });
+    if (path === "/api/threads") {
+      requests.push(JSON.parse(String(init?.body)));
+      return json({ thread, command: command() });
+    }
+    if (path.includes("?item_limit=1"))
+      return json({ thread, items: [], interactions: [] });
+    if (path.endsWith("/messages"))
+      return json({ command: command("message") });
+    throw new Error(path);
+  };
+  for (const action of ["implicit", "explicit", "reset"]) {
+    let created = false;
+    const view = render(
+      <NewConversation
+        hosts={[{ ...hosts[0], capabilities: ["runtimeSettings"] }]}
+        projects={[project("prefs-" + action)]}
+        loading={false}
+        draftScope={"prefs-" + action}
+        onCreated={() => {
+          created = true;
+        }}
+        onNewProject={() => {}}
+        onPair={() => {}}
+        onNavigate={() => {}}
+      />,
+    );
+    const model = screen.getByRole("combobox", {
+      name: "模型",
+    }) as HTMLSelectElement;
+    await waitFor(() => assert.equal(model.value, "astra"));
+    const permission = screen.getByRole("combobox", {
+      name: "权限",
+    }) as HTMLSelectElement;
+    assert.equal(permission.value, "workspace-write");
+    if (action !== "implicit") {
+      fireEvent.change(model, { target: { value: "sol" } });
+      await waitFor(() => assert.equal(permission.disabled, false));
+      fireEvent.change(permission, { target: { value: "read-only" } });
+      await waitFor(() => assert.equal(model.disabled, false));
+      assert.equal(model.value, "sol");
+      assert.equal(permission.value, "read-only");
+      if (action === "reset") {
+        fireEvent.click(screen.getByRole("button", { name: "运行设置" }));
+        fireEvent.click(screen.getByRole("button", { name: /跟随推荐/ }));
+        await waitFor(() => assert.equal(model.disabled, false));
+        fireEvent.click(screen.getByRole("button", { name: /恢复工作区写入/ }));
+        await waitFor(() => assert.equal(model.disabled, false));
+        fireEvent.click(screen.getByRole("button", { name: "完成" }));
+      }
+    }
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "发送消息给 Codex" }),
+      { target: { value: "hello" } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
+    await waitFor(() => assert.equal(created, true));
+    view.unmount();
+  }
+  assert.deepEqual(requests[0].execution_settings, { model: "astra" });
+  assert.equal(requests[0].remember, undefined);
+  assert.deepEqual(requests[1].execution_settings, {
+    model: "sol",
+    effort: "low",
+    sandbox_mode: "read-only",
+    approval_policy: "on-request",
+    network_access: false,
+  });
+  assert.deepEqual(requests[1].remember, {
+    model: "selected",
+    permissions: "selected",
+  });
+  assert.deepEqual(requests[2].remember, {
+    model: "default",
+    permissions: "default",
+  });
+  assert.deepEqual(requests[2].execution_settings, {
+    model: "astra",
+    effort: "high",
+    sandbox_mode: "workspace-write",
+    approval_policy: "on-request",
+    network_access: false,
+  });
+});
+test("large project inventories are searchable by path and keep project drafts separate", async () => {
+  const list = Array.from({ length: 12 }, (_, i) => ({
+    ...project("item-" + i),
+    name: "同名项目",
+  }));
+  render(
+    <NewConversation
+      hosts={hosts}
+      projects={list}
+      loading={false}
+      draftScope="find-project"
+      onCreated={() => {}}
+      onNewProject={() => {}}
+      onPair={() => {}}
+      onNavigate={() => {}}
+    />,
+  );
+  fireEvent.change(screen.getByRole("textbox", { name: "发送消息给 Codex" }), {
+    target: { value: "untouched" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: /工作项目/ }));
+  const input = screen.getByRole("searchbox", { name: "搜索项目" });
+  fireEvent.change(input, { target: { value: "item-11" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  assert.equal(screen.queryByRole("dialog"), null);
+  assert.ok(screen.getByText(list[11].cwd));
+  assert.equal(
+    (
+      screen.getByRole("textbox", {
+        name: "发送消息给 Codex",
+      }) as HTMLTextAreaElement
+    ).value,
+    "",
+  );
+  assert.equal(
+    readComposerDraft("new:item-0", "find-project").text,
+    "untouched",
+  );
+});
+
+test("a background preferences refresh cannot escalate an open draft", async () => {
+  globalThis.fetch = async () => json({ capabilities: choices });
+  const props = {
+    hosts: [{ ...hosts[0], capabilities: ["runtimeSettings"] }],
+    loading: false,
+    draftScope: "stable-draft",
+    onCreated: () => {},
+    onNewProject: () => {},
+    onPair: () => {},
+    onNavigate: () => {},
+  };
+  const p = project("draft-permissions");
+  const view = render(<NewConversation {...props} projects={[p]} />);
+  await screen.findByText("Codex 推荐");
+  fireEvent.change(screen.getByRole("textbox", { name: "发送消息给 Codex" }), {
+    target: { value: "这是草稿" },
+  });
+  view.rerender(
+    <NewConversation
+      {...props}
+      projects={[
+        {
+          ...p,
+          recent_settings: {
+            sandbox_mode: "danger-full-access",
+            approval_policy: "never",
+            network_access: true,
+          },
+        },
+      ]}
+    />,
+  );
+  assert.equal(
+    (screen.getByRole("combobox", { name: "权限" }) as HTMLSelectElement).value,
+    "workspace-write",
+  );
 });

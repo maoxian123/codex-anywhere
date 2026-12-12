@@ -69,6 +69,7 @@ from .ownership import WriterSessions
 from .preferences import thread_preferences
 from .presentation import browser_event, browser_item
 from .projects import ensure_project
+from .recent_settings import recent_settings, remember_settings, with_recent_settings
 from .references import quote_references, resolve_references
 from .settings import administrator_changes, administrator_credentials, public_settings
 from .transport import emit, handle_node_message
@@ -692,12 +693,17 @@ def create_app(test_config=None):
         if "host_id" in request.args:
             query = query.filter(Project.host_id == _identifier(request.args["host_id"], "host_id"))
         rows = (
-            query.group_by(Project.id).order_by(last_activity_at.desc(), Project.id.desc()).all()
+            with_recent_settings(query.group_by(Project.id))
+            .order_by(last_activity_at.desc(), Project.id.desc())
+            .all()
         )
         return jsonify(
             projects=[
-                project.as_dict(thread_count=count, last_activity_at=activity)
-                for project, count, activity in rows
+                {
+                    **project.as_dict(thread_count=count, last_activity_at=activity),
+                    "recent_settings": recent_settings(model, permissions),
+                }
+                for project, count, activity, model, permissions in rows
             ]
         )
 
@@ -752,10 +758,13 @@ def create_app(test_config=None):
                     return jsonify(
                         error="运行设置已被更新，请刷新后重试", thread=thread.as_dict()
                     ), 409
-            if settings != thread.execution_settings:
+            remember_settings(host.id, thread.project_id, settings, data.get("remember", {}))
+            changed = settings != thread.execution_settings
+            if changed:
                 thread.execution_settings = settings
                 thread.settings_revision += 1
                 emit("anywhere/thread_settings", {"thread_id": thread.id}, thread.id, host.id)
+            if changed or data.get("remember"):
                 db.session.commit()
             dispatch_queue(app, thread_id=thread.id)
             db.session.refresh(thread)
@@ -1002,10 +1011,10 @@ def create_app(test_config=None):
             project = ensure_project(host, cwd)
         supplied_title = data.get("title")
         title = supplied_title.strip()[:240] if isinstance(supplied_title, str) else ""
-        settings = dict(project.execution_settings or {})
-        if "execution_settings" in data:
-            settings.update(execution_settings(data["execution_settings"]))
+        explicit = execution_settings(data.get("execution_settings", {}))
+        settings = (project.execution_settings or {}) | explicit
         require_runtime_settings(host, settings)
+        remember_settings(host.id, project.id, explicit, data.get("remember", {}))
         thread = Thread(
             host_id=host.id,
             project_id=project.id,

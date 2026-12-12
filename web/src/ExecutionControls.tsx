@@ -1,5 +1,14 @@
 import { useRef, useState } from "react";
-import { RefreshCw, Settings2 } from "lucide-react";
+import {
+  ChevronDown,
+  Cpu,
+  Gauge,
+  RefreshCw,
+  Settings2,
+  ShieldCheck,
+  ShieldAlert,
+  Zap,
+} from "lucide-react";
 import { api, errorText } from "./api";
 import { ErrorMessage, Modal, Spinner } from "./components";
 import { RemoteCommandError, remoteCommand } from "./commands";
@@ -17,6 +26,7 @@ import {
   serviceTierSummary,
   settingsLabel,
 } from "./execution-settings";
+import { permissionPreset, recommendedModel } from "./new-settings";
 import { useRuntimeCapabilities } from "./useRuntimeCapabilities";
 import type {
   ExecutionSettings,
@@ -25,6 +35,7 @@ import type {
   Host,
   Project,
   RuntimeCapabilities,
+  RememberSettings,
   Thread,
 } from "./types";
 
@@ -105,14 +116,29 @@ function ServiceTierField({
         }
         title={title}
       >
-        {mode.text}
+        {compact && <Zap size={14} aria-hidden="true" />}
+        <span className={compact ? "sr-only" : undefined}>{mode.text}</span>
+        {compact && (
+          <span aria-hidden="true">
+            {mode.pending && existing ? "→" : ""}
+            {selected === "fast"
+              ? "快速"
+              : selected === "default"
+                ? "正常"
+                : selected === "ultrafast"
+                  ? "超快"
+                  : mode.nextKnown
+                    ? "其他"
+                    : "模式"}
+          </span>
+        )}
         {!host?.online && mode.currentKnown && <small> · 离线缓存</small>}
       </span>
       <label
         className={
           compact ? "composer-service-tier-select" : "service-tier-select"
         }
-        title={reason || "从下一轮消息生效"}
+        title={reason || mode.text + " · 点击切换下次模式"}
       >
         <span>{compact ? "切换模式" : "下次运行模式"}</span>
         <select
@@ -155,14 +181,23 @@ export function ThreadServiceTierControl({
   disabled,
   onSave,
   onBusyChange,
+  providedRuntime,
 }: {
+  providedRuntime?: ReturnType<typeof useRuntimeCapabilities>;
   thread: Thread;
   host?: Host;
   disabled?: boolean;
-  onSave?: (settings: ExecutionSettings) => Promise<void>;
+  onSave?: (
+    settings: ExecutionSettings,
+    remember?: RememberSettings,
+  ) => Promise<void>;
   onBusyChange?: (busy: boolean) => void;
 }) {
-  const runtime = useRuntimeCapabilities(host, thread.cwd);
+  const localRuntime = useRuntimeCapabilities(
+    providedRuntime ? undefined : host,
+    thread.cwd,
+  );
+  const runtime = providedRuntime || localRuntime;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   return (
@@ -203,6 +238,9 @@ export function ExecutionFields({
   inheritedPermissionLabel,
   inheritedModelLabel,
   allowReadonlyNetwork = true,
+  onFollow,
+  compact = false,
+  pending = false,
 }: {
   capabilities: RuntimeCapabilities;
   settings: NativeExecutionSettings;
@@ -214,6 +252,9 @@ export function ExecutionFields({
   inheritedPermissionLabel?: string;
   inheritedModelLabel?: string;
   allowReadonlyNetwork?: boolean;
+  onFollow?: () => void;
+  compact?: boolean;
+  pending?: boolean;
 }) {
   const effective = { ...capabilities.defaults, ...settings };
   const model =
@@ -251,14 +292,29 @@ export function ExecutionFields({
   const readonlyNetworkBlocked =
     effective.sandbox_mode === "read-only" && !allowReadonlyNetwork;
   return (
-    <div className="execution-fields">
-      <label title={model?.description}>
-        <span>模型</span>
+    <div className={compact ? "quick-fields" : "execution-fields"}>
+      <label title={model?.description || "切换模型"}>
+        {compact ? (
+          <>
+            <Cpu size={15} />
+            <span>
+              {pending ? "下次：" : ""}
+              {model?.displayName || currentId || "默认模型"}
+            </span>
+            <ChevronDown size={13} />
+          </>
+        ) : (
+          <span>模型</span>
+        )}
         <select
           aria-label="模型"
           value={currentId}
           disabled={disabled || supported?.model === false || !models.length}
           onChange={(event) => {
+            if (event.target.value === "" && currentId && onFollow) {
+              onFollow();
+              return;
+            }
             const chosen = models.find(
               (entry) => modelId(entry) === event.target.value,
             );
@@ -275,6 +331,7 @@ export function ExecutionFields({
               );
           }}
         >
+          {currentId && onFollow && <option value="">跟随 Codex 推荐</option>}
           {!currentId && (
             <option value="">{inheritedModelLabel || "节点默认模型"}</option>
           )}
@@ -294,8 +351,16 @@ export function ExecutionFields({
           )}
         </select>
       </label>
-      <label>
-        <span>推理强度</span>
+      <label title="推理强度">
+        {compact ? (
+          <>
+            <Gauge size={15} />
+            <span className="composer-effort">{currentEffort || "强度"}</span>
+            <ChevronDown size={13} />
+          </>
+        ) : (
+          <span>推理强度</span>
+        )}
         <select
           aria-label="推理强度"
           value={currentEffort}
@@ -330,8 +395,24 @@ export function ExecutionFields({
           ))}
         </select>
       </label>
-      <label>
-        <span>权限</span>
+      <label
+        className={fullAccess ? "is-full-access" : ""}
+        title={permissionLabel(effective)}
+      >
+        {compact ? (
+          <>
+            {fullAccess ? <ShieldAlert size={15} /> : <ShieldCheck size={15} />}
+            <span>
+              {preset?.label.split(" · ")[0] ||
+                (effective.sandbox_mode || effective.approval_policy
+                  ? "自定义权限"
+                  : "原权限")}
+            </span>
+            <ChevronDown size={13} />
+          </>
+        ) : (
+          <span>权限</span>
+        )}
         <select
           aria-label="权限"
           value={preset?.id || "custom"}
@@ -373,75 +454,78 @@ export function ExecutionFields({
           ))}
         </select>
       </label>
-      {(supported?.network_access === true ||
-        (supported?.auto_review === true &&
-          supported?.approvals_reviewer === true &&
-          autoReviewer &&
-          humanReviewer)) && (
-        <details className="execution-advanced">
-          <summary aria-label="更多权限设置">
-            <Settings2 size={14} />
-          </summary>
-          <div>
-            {supported?.network_access === true && (
-              <div>
-                <label className="checkbox-label">
-                  <input
-                    type="checkbox"
-                    checked={
-                      fullAccess ||
-                      (!readonlyNetworkBlocked &&
-                        effective.network_access === true)
-                    }
-                    disabled={disabled || fullAccess || readonlyNetworkBlocked}
-                    onChange={(event) =>
-                      onChange(
-                        { ...settings, network_access: event.target.checked },
-                        ["network_access"],
-                      )
-                    }
-                  />
-                  允许沙箱联网
-                </label>
-                {fullAccess && (
-                  <p className="field-hint">
-                    完全访问始终允许联网。限制联网请选择工作区写入。
-                  </p>
-                )}
-                {readonlyNetworkBlocked && (
-                  <p className="field-hint">
-                    新会话的只读沙箱不支持联网。需要联网请选择工作区写入。
-                  </p>
-                )}
-              </div>
-            )}
-            {supported?.auto_review === true &&
-              supported?.approvals_reviewer === true &&
-              autoReviewer &&
-              humanReviewer && (
-                <label className="checkbox-label">
-                  <input
-                    type="checkbox"
-                    checked={effective.approvals_reviewer === autoReviewer}
-                    disabled={disabled}
-                    onChange={(event) =>
-                      onChange(
-                        {
-                          ...settings,
-                          approvals_reviewer: event.target.checked
-                            ? autoReviewer
-                            : humanReviewer,
-                        },
-                        ["approvals_reviewer"],
-                      )
-                    }
-                  />
-                  使用原生自动审阅
-                </label>
+      {!compact &&
+        (supported?.network_access === true ||
+          (supported?.auto_review === true &&
+            supported?.approvals_reviewer === true &&
+            autoReviewer &&
+            humanReviewer)) && (
+          <details className="execution-advanced">
+            <summary aria-label="更多权限设置">
+              <Settings2 size={14} /> 网络与审阅
+            </summary>
+            <div>
+              {supported?.network_access === true && (
+                <div>
+                  <label className="checkbox-label">
+                    <input
+                      type="checkbox"
+                      checked={
+                        fullAccess ||
+                        (!readonlyNetworkBlocked &&
+                          effective.network_access === true)
+                      }
+                      disabled={
+                        disabled || fullAccess || readonlyNetworkBlocked
+                      }
+                      onChange={(event) =>
+                        onChange(
+                          { ...settings, network_access: event.target.checked },
+                          ["network_access"],
+                        )
+                      }
+                    />
+                    允许沙箱联网
+                  </label>
+                  {fullAccess && (
+                    <p className="field-hint">
+                      完全访问始终允许联网。限制联网请选择工作区写入。
+                    </p>
+                  )}
+                  {readonlyNetworkBlocked && (
+                    <p className="field-hint">
+                      新会话的只读沙箱不支持联网。需要联网请选择工作区写入。
+                    </p>
+                  )}
+                </div>
               )}
-          </div>
-        </details>
-      )}
+              {supported?.auto_review === true &&
+                supported?.approvals_reviewer === true &&
+                autoReviewer &&
+                humanReviewer && (
+                  <label className="checkbox-label">
+                    <input
+                      type="checkbox"
+                      checked={effective.approvals_reviewer === autoReviewer}
+                      disabled={disabled}
+                      onChange={(event) =>
+                        onChange(
+                          {
+                            ...settings,
+                            approvals_reviewer: event.target.checked
+                              ? autoReviewer
+                              : humanReviewer,
+                          },
+                          ["approvals_reviewer"],
+                        )
+                      }
+                    />
+                    使用原生自动审阅
+                  </label>
+                )}
+            </div>
+          </details>
+        )}
     </div>
   );
 }
@@ -455,17 +539,26 @@ export function RuntimeSettingsEditor({
   onChange,
   permissionsMode = "new",
   showServiceTier = true,
+  providedRuntime,
 }: {
   host?: Host;
   cwd: string;
   settings: ExecutionSettings;
   disabled?: boolean;
-  onChange: (settings: ExecutionSettings) => void;
+  onChange: (
+    settings: ExecutionSettings,
+    edited?: (keyof ExecutionSettings)[],
+  ) => void;
+  providedRuntime?: ReturnType<typeof useRuntimeCapabilities>;
   permissionsMode?: "new" | "existing";
   displaySettings?: NativeExecutionSettings;
   showServiceTier?: boolean;
 }) {
-  const runtime = useRuntimeCapabilities(host, cwd);
+  const localRuntime = useRuntimeCapabilities(
+    providedRuntime ? undefined : host,
+    cwd,
+  );
+  const runtime = providedRuntime || localRuntime;
   // Capability defaults describe this Codex installation, which may itself run
   // unrestricted. New tasks use our safe defaults; imported tasks keep native
   // settings unless the user explicitly selects an override.
@@ -475,7 +568,9 @@ export function RuntimeSettingsEditor({
         defaults: {
           ...(permissionsMode === "new"
             ? {
-                model: runtime.value.defaults.model,
+                model:
+                  recommendedModel(runtime.value)?.model ||
+                  runtime.value.defaults.model,
                 effort: runtime.value.defaults.effort,
                 sandbox_mode: "workspace-write",
                 approval_policy: "on-request",
@@ -506,7 +601,10 @@ export function RuntimeSettingsEditor({
           settings={displayed}
           disabled={disabled || !host?.online || !!runtime.reason}
           onChange={(next, edited) =>
-            onChange(changedOverrides(settings, displayed, next, edited))
+            onChange(
+              changedOverrides(settings, displayed, next, edited),
+              edited,
+            )
           }
           inheritedPermissionLabel={
             permissionsMode === "existing" ? "保留原会话设置" : undefined
@@ -577,28 +675,84 @@ export function ThreadExecutionControls({
   onProjectSettings,
   onBusyChange,
   hideServiceTier = false,
+  inline = false,
+  providedRuntime,
   disabled,
 }: {
   thread: Thread;
   host?: Host;
   project?: Project;
-  onSave?: (settings: ExecutionSettings) => Promise<void>;
+  onSave?: (
+    settings: ExecutionSettings,
+    remember?: RememberSettings,
+  ) => Promise<void>;
   onProjectSettings?: (project: Project) => void;
   onBusyChange?: (busy: boolean) => void;
   hideServiceTier?: boolean;
+  inline?: boolean;
+  providedRuntime?: ReturnType<typeof useRuntimeCapabilities>;
   disabled?: boolean;
 }) {
+  const localRuntime = useRuntimeCapabilities(
+    providedRuntime ? undefined : host,
+    thread.cwd,
+  );
+  const runtime = providedRuntime || localRuntime;
+  const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const isNew = thread.id.startsWith("new:");
   const pending =
     (thread.settings_revision ?? 0) > (thread.effective_settings_revision ?? 0);
-  const save = async (settings: ExecutionSettings) => {
-    if (!onSave || saving) return;
+  const desired = thread.execution_settings || {};
+  const displayed = { ...thread.effective_settings, ...desired };
+  const locked = disabled || saving || !onSave;
+  const save = async (
+    settings: ExecutionSettings,
+    edited: (keyof ExecutionSettings)[] = [],
+    reset?: RememberSettings,
+  ) => {
+    if (!onSave || locked) return;
+    if (
+      isNew &&
+      (edited.includes("network_access") ||
+        edited.includes("approvals_reviewer"))
+    ) {
+      // Only a new draft has a known, safe base preset. Imported threads must
+      // retain their native sandbox and approval policy unless explicitly set.
+      settings = {
+        sandbox_mode: "workspace-write",
+        approval_policy: "on-request",
+        ...settings,
+      };
+    }
+    const remember: RememberSettings = { ...reset };
+    if (edited.includes("model") && settings.model) remember.model = "selected";
+
+    if (
+      thread.project_id &&
+      edited.some((key) =>
+        [
+          "sandbox_mode",
+          "approval_policy",
+          "network_access",
+          "approvals_reviewer",
+        ].includes(key),
+      ) &&
+      permissionPreset(settings) &&
+      (!settings.approvals_reviewer ||
+        ["user", "auto_review"].includes(settings.approvals_reviewer)) &&
+      !(settings.sandbox_mode === "read-only" && settings.network_access)
+    )
+      remember.permissions = "selected";
     setSaving(true);
     onBusyChange?.(true);
     setError("");
     try {
-      await onSave(settings);
+      await onSave(
+        settings,
+        Object.keys(remember).length ? remember : undefined,
+      );
     } catch (reason) {
       setError(errorText(reason));
     } finally {
@@ -606,21 +760,85 @@ export function ThreadExecutionControls({
       onBusyChange?.(false);
     }
   };
-  return (
+  const recommended = runtime.value && recommendedModel(runtime.value);
+  const followRecommended = recommended
+    ? () =>
+        void save(
+          changedOverrides(
+            desired,
+            displayed,
+            changeModel(displayed, recommended),
+            ["model", "effort"],
+          ),
+          [],
+          { model: "default" },
+        )
+    : undefined;
+  const canResetPermissions =
+    runtime.value &&
+    runtime.value.supported?.sandbox_mode !== false &&
+    runtime.value.supported?.approval_policy !== false &&
+    availablePresets(runtime.value).some((p) => p.id === "workspace-write");
+  const editor = (
     <div className="thread-execution-controls">
       <RuntimeSettingsEditor
         host={host}
         cwd={thread.cwd}
-        settings={thread.execution_settings || {}}
+        providedRuntime={runtime}
+        settings={desired}
         displaySettings={thread.effective_settings}
-        permissionsMode="existing"
-        disabled={disabled || saving || !onSave}
+        permissionsMode={isNew ? "new" : "existing"}
+        disabled={locked}
         showServiceTier={!hideServiceTier}
-        onChange={(settings) => void save(settings)}
+        onChange={(settings, edited) => void save(settings, edited)}
       />
+      {inline && runtime.value && (
+        <div className="recent-controls">
+          <p>
+            新对话沿用本节点上次选择的模型和本项目上次选择的权限。项目默认值优先。
+          </p>
+          <div>
+            {recommended && (
+              <button
+                className="button button-quiet"
+                type="button"
+                disabled={locked || !host?.online}
+                onClick={followRecommended}
+              >
+                跟随推荐 · {recommended.displayName || modelId(recommended)}
+              </button>
+            )}
+            {canResetPermissions && thread.project_id && (
+              <button
+                type="button"
+                className="button button-quiet"
+                disabled={locked || !host?.online}
+                onClick={() => {
+                  const settings = {
+                    ...desired,
+                    sandbox_mode: "workspace-write",
+                    approval_policy: "on-request",
+                    network_access: false,
+                  };
+                  delete settings.approvals_reviewer;
+                  void save(settings, [], { permissions: "default" });
+                }}
+              >
+                恢复工作区写入 · 按需审批
+              </button>
+            )}
+          </div>
+        </div>
+      )}
       <div className="execution-status">
         <span title={settingsLabel(thread.effective_settings)}>
-          {saving ? "保存设置…" : pending ? "已保存，下次执行生效" : "运行设置"}
+          {saving
+            ? "保存设置…"
+            : pending
+              ? "已保存，下次执行生效"
+              : isNew
+                ? "发送首条消息时保存"
+                : "运行设置"}
         </span>
         {pending && (
           <span className="effective-settings">
@@ -631,7 +849,11 @@ export function ThreadExecutionControls({
           <button
             type="button"
             className="text-button"
-            onClick={() => onProjectSettings(project)}
+            disabled={saving}
+            onClick={() => {
+              setOpen(false);
+              onProjectSettings(project);
+            }}
           >
             项目默认设置
           </button>
@@ -639,6 +861,58 @@ export function ThreadExecutionControls({
       </div>
       {error && <ErrorMessage>{error}</ErrorMessage>}
     </div>
+  );
+  if (!inline) return editor;
+  return (
+    <>
+      <ExecutionFields
+        capabilities={{
+          ...runtime.value,
+          defaults: {},
+          models: runtime.value?.models || [],
+        }}
+        settings={displayed}
+        inheritedModelLabel={isNew ? undefined : "保留原会话设置"}
+        inheritedPermissionLabel={isNew ? undefined : "保留原会话设置"}
+        compact
+        onFollow={followRecommended}
+        pending={pending}
+        disabled={locked || !host?.online || !runtime.value || !!runtime.reason}
+        onChange={(next, edited) =>
+          void save(changedOverrides(desired, displayed, next, edited), edited)
+        }
+      />
+      <button
+        className="icon-button quick-settings"
+        type="button"
+        aria-label="运行设置"
+        title="运行设置、网络与审阅"
+        onClick={() => setOpen(true)}
+      >
+        <Settings2 size={17} />
+      </button>
+      {error && !open && <ErrorMessage>{error}</ErrorMessage>}
+      {open && (
+        <Modal
+          title="运行设置"
+          subtitle={isNew ? "用于即将创建的对话" : "修改会在下一轮消息生效"}
+          preventClose={saving}
+          onClose={() => setOpen(false)}
+        >
+          {editor}
+          <div className="modal-actions">
+            <button
+              type="button"
+              className="button button-primary"
+              disabled={saving}
+              onClick={() => setOpen(false)}
+            >
+              完成
+            </button>
+          </div>
+        </Modal>
+      )}
+    </>
   );
 }
 
@@ -719,8 +993,16 @@ export function ProjectSettingsDialog({
     >
       <div className="form-stack">
         <p className="field-hint">
-          仅用于此项目新建的会话。已有会话可在输入框下方分别调整。
+          固定的项目默认值优先于最近选择，仅用于新对话。清空并保存后恢复自动选择。
         </p>
+        <button
+          type="button"
+          className="text-button"
+          disabled={busy || desktopBusy || !Object.keys(settings).length}
+          onClick={() => setSettings({})}
+        >
+          清空项目默认值
+        </button>
         <RuntimeSettingsEditor
           host={host}
           cwd={project.cwd}

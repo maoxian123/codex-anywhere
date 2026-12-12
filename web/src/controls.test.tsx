@@ -243,7 +243,7 @@ test("Markdown reading controls preserve HTML and unsafe-link protections", () =
   );
 });
 
-test("compact composer keeps runtime settings available behind its toolbar disclosure", () => {
+test("compact composer offers direct selectors and an accessible settings dialog", () => {
   render(
     <Composer
       thread={baseThread}
@@ -253,16 +253,17 @@ test("compact composer keeps runtime settings available behind its toolbar discl
       onNavigate={() => {}}
     />,
   );
-  const toggle = screen.getByLabelText("运行设置");
-  const disclosure = toggle.closest("details")!;
-  assert.ok(!disclosure.open);
-  fireEvent.click(toggle);
-  assert.ok(disclosure.open);
-  assert.ok(screen.getByRole("combobox", { name: "模型" }));
-  assert.ok(screen.getByRole("combobox", { name: "推理强度" }));
-  assert.ok(screen.getByRole("combobox", { name: "权限" }));
-  fireEvent.click(toggle);
-  assert.ok(!disclosure.open);
+  assert.equal(screen.queryByRole("dialog"), null);
+  for (const name of ["模型", "推理强度", "权限"]) {
+    const field = screen.getByRole("combobox", { name }) as HTMLSelectElement;
+    assert.equal(field.closest("details"), null);
+    assert.ok(field.disabled, "unavailable node must not enable an override");
+  }
+  fireEvent.click(screen.getByRole("button", { name: "运行设置" }));
+  assert.ok(screen.getByRole("dialog"));
+  assert.ok(screen.getByText(/此节点未提供运行设置能力/));
+  fireEvent.click(screen.getByRole("button", { name: "完成" }));
+  assert.equal(screen.queryByRole("dialog"), null);
   assert.ok(screen.getByRole("textbox", { name: "发送消息给 Codex" }));
 });
 

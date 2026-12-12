@@ -1969,6 +1969,9 @@ test("all sessions remain reachable when the catalog contains more than 200 task
     })),
   );
   fireEvent.click(screen.getByRole("button", { name: "刷新任务列表" }));
+  await screen.findByText("分页会话 1");
+  assert.equal(screen.queryByText("分页会话 50"), null);
+  fireEvent.click(await screen.findByRole("button", { name: /展开 \d+ 条/ }));
   await screen.findByText("分页会话 50");
   for (const boundary of [100, 150, 200, 250, 251]) {
     fireEvent.click(screen.getByRole("button", { name: /加载.*更多会话/ }));
@@ -2368,3 +2371,110 @@ for (const status of ["failed", "unknown"]) {
     assert.deepEqual(requests.at(-1), { cursor: "cursor-2", limit: 50 });
   });
 }
+
+test("a successful quick selection is available immediately in the next conversation on the same host", async () => {
+  const server = setup(
+    {
+      project_id: "p1",
+      settings_revision: 0,
+      effective_settings: {
+        model: "sol",
+        approval_policy: "on-request",
+        sandbox_mode: "read-only",
+      },
+    },
+    "/tasks/t1",
+    ["runtimeSettings"],
+  );
+  const received: Record<string, unknown>[] = [];
+  server.intercept((path, init) => {
+    if (path.startsWith("/api/hosts/h1/capabilities"))
+      return response({
+        capabilities: {
+          models: [
+            { model: "sol", id: "sol", displayName: "Sol", isDefault: true },
+            { model: "astra", id: "astra", displayName: "Astra" },
+          ],
+          defaults: { model: "sol" },
+        },
+      });
+    if (path === "/api/threads/t1/settings") {
+      const body = JSON.parse(String(init?.body));
+      received.push(body);
+      Object.assign(server.thread, {
+        execution_settings: body.execution_settings,
+        settings_revision: received.length,
+      });
+      return response({ thread: server.thread });
+    }
+    return undefined;
+  });
+  await screen.findByRole("option", { name: "Astra" });
+  const model = screen.getByRole("combobox", {
+    name: "模型",
+  }) as HTMLSelectElement;
+  const permission = screen.getByRole("combobox", {
+    name: "权限",
+  }) as HTMLSelectElement;
+  fireEvent.change(model, { target: { value: "astra" } });
+  await waitFor(() => assert.equal(model.value, "astra"));
+  assert.deepEqual(received[0], {
+    execution_settings: { model: "astra" },
+    settings_revision: 0,
+    remember: { model: "selected" },
+  });
+  fireEvent.change(permission, { target: { value: "danger-full-access" } });
+  await waitFor(() => assert.equal(permission.value, "danger-full-access"));
+  assert.deepEqual(received[1].remember, { permissions: "selected" });
+  assert.equal(received[1].settings_revision, 1);
+  fireEvent.click(screen.getByRole("button", { name: "新对话" }));
+  await screen.findByText("最近选择 · 上次权限");
+  assert.equal(
+    (screen.getByRole("combobox", { name: "模型" }) as HTMLSelectElement).value,
+    "astra",
+  );
+  assert.equal(
+    (screen.getByRole("combobox", { name: "权限" }) as HTMLSelectElement).value,
+    "danger-full-access",
+  );
+  fireEvent.change(screen.getByRole("combobox", { name: "模型" }), {
+    target: { value: "" },
+  });
+  await screen.findByText("Codex 推荐 · 上次权限");
+  assert.equal(
+    (screen.getByRole("combobox", { name: "模型" }) as HTMLSelectElement).value,
+    "sol",
+  );
+  assert.equal(received.length, 2);
+});
+test("a narrow drawer ignores vertical gestures and closes when a conversation is selected", async () => {
+  const original = window.matchMedia;
+  window.matchMedia = () =>
+    ({
+      matches: true,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }) as unknown as MediaQueryList;
+  try {
+    setup();
+    await screen.findByRole("textbox", { name: "发送消息给 Codex" });
+    const menu = screen.getByRole("button", { name: "打开导航" });
+    const area = document.querySelector(".main-panel")!;
+    const slide = (x: number, y: number) => {
+      fireEvent.touchStart(area, { touches: [{ clientX: 12, clientY: 120 }] });
+      fireEvent.touchEnd(area, {
+        changedTouches: [{ clientX: x, clientY: y }],
+      });
+    };
+    slide(88, 340);
+    assert.equal(menu.getAttribute("aria-expanded"), "false");
+    slide(125, 124);
+    assert.ok(area.hasAttribute("inert"));
+    assert.equal(menu.getAttribute("aria-expanded"), "true");
+    fireEvent.click(screen.getByRole("link", { name: /集成测试任务/ }));
+    assert.equal(menu.getAttribute("aria-expanded"), "false");
+    assert.equal(area.hasAttribute("inert"), false);
+  } finally {
+    window.matchMedia = original;
+  }
+});

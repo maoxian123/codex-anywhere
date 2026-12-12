@@ -250,6 +250,20 @@ Hello capabilities are independent feature flags: `catalogSync`, `lazyHistory`, 
 - `PATCH /api/threads/<id>/settings` `{execution_settings:ExecutionSettings,settings_revision?:integer}` -> `{thread}`. Replace the desired settings for the next turn; an outdated revision returns 409 with the current thread. Changing the object increments `settings_revision`. Omitted keys, null values and an empty object remove those stored overrides. This endpoint does not interrupt a turn or write the user's config.toml.
 - `POST /api/threads` accepts `execution_settings`; legacy top-level `model` remains compatible. `title` is optional: omission or a blank value starts as `新对话` without a native `thread/name/set` request. On the first accepted message of a hub-created unnamed conversation, the hub derives a short fallback title from its first nonempty text line (or `图片对话`/`引用对话` for content without text). Explicit and imported names are preserved, including those also named `新对话`. Later live native `thread/name/updated` events update the projected native name. Manual browser names remain in `display_title` and take precedence. Naming never creates an extra inference turn. Message creation may also include `execution_settings` for that command. `turn.steer` rejects execution overrides; update desired thread settings for a later turn instead.
 
+`POST /api/threads` and `PATCH /api/threads/<id>/settings` optionally accept
+`remember:{model?:"selected"|"default",permissions?:"selected"|"default"}`.
+Each `selected` group comes solely from that request's explicit `execution_settings`.
+Model choices require a model ID and may include effort. They apply across projects
+on the same node. Permission choices require a project and a complete browser
+preset (sandbox and approval policy), with optional compatible network and reviewer
+choices. They stay within that project. `default` clears the corresponding memory.
+Omitted groups are unchanged. The hub stores choices in the same transaction as
+the accepted request, including an explicit save of unchanged settings. Conflicts
+and replays of a journaled creation leave memory untouched. The node never receives
+`remember`. Project rows in `GET /api/projects` include `recent_settings` (empty
+object if unset) for the browser to suggest on new conversations. Only settings
+submitted by the browser and the project's explicit defaults affect execution.
+
 Project objects add `execution_settings`. Thread objects add desired `execution_settings`, actual `effective_settings`, `settings_revision` and nullable `effective_settings_revision`. Saved settings are not proof that a runtime accepted them. The node reports `anywhere/execution_settings` `{threadId,commandId,settings,settingsRevision}` and start results include `effective_settings` plus `settings_revision`; older readbacks must not replace a newer applied revision. The node obtains sanitized capabilities from native model/config/requirements reads without returning credentials or complete private configuration files.
 
 The node maps model/effort overrides to native `model` and `turn/start.effort`, and start/resume effort configuration to `config.model_reasoning_effort`. Approval and reviewer overrides use `approvalPolicy` and `approvalsReviewer`; start/resume sandbox uses hyphenated `sandbox`, whereas turn/start uses structured `sandboxPolicy`. New threads default to `on-request` and `workspace-write` when no explicit approval/sandbox override is selected. Resuming an existing native thread preserves its settings unless explicitly overridden. Model and effort are not hardcoded. Native approval requests and sandbox enforcement remain authoritative.

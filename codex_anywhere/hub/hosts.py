@@ -11,6 +11,7 @@ from flask import abort, jsonify
 from sqlalchemy import case, func, literal, or_, select, text
 
 from .models import Asset, Command, Event, Host, Interaction, Item, Project, Snapshot, Thread, db
+from .recent_settings import forget_host_settings
 from .transport import emit
 
 log = logging.getLogger(__name__)
@@ -200,6 +201,7 @@ def _purge(host_id):
     )
     Thread.query.filter_by(host_id=host_id).delete(synchronize_session=False)
     Project.query.filter_by(host_id=host_id).delete(synchronize_session=False)
+    forget_host_settings(host_id)
     Host.query.filter_by(id=host_id).delete(synchronize_session=False)
     db.session.commit()
     return thread_ids, files, marker_id

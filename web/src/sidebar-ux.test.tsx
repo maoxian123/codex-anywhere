@@ -109,6 +109,8 @@ test("recent, active, waiting and archived views expose only matching conversati
       onViewChange={(view) => views.push(view)}
     />,
   );
+  assert.equal(screen.getAllByRole("link").length, 3);
+  fireEvent.click(screen.getByRole("button", { name: "展开 1 条" }));
   assert.equal(screen.getAllByRole("link").length, 4);
   assert.equal(screen.queryByRole("link", { name: /已归档任务/ }), null);
   fireEvent.click(screen.getByRole("button", { name: "运行中" }));
@@ -129,6 +131,136 @@ test("recent, active, waiting and archived views expose only matching conversati
   fireEvent.click(screen.getByRole("button", { name: "最近" }));
   assert.equal(screen.getAllByRole("link").length, 4);
   assert.deepEqual(views, ["active", "waiting", "archived", "all"]);
+});
+
+test("recent previews keep pinned order and the current conversation, with independent project paging", () => {
+  const filters: (string | null)[] = [];
+  const other = {
+    ...project,
+    id: "other",
+    name: "另一个项目",
+    cwd: "C:\\other",
+    thread_count: 4,
+  };
+  const props = {
+    ...defaults,
+    projects: [{ ...project, thread_count: 31 }, other],
+    currentThreadId: "会话 5",
+    threads: [
+      ...[1, 2, 3, 4, 5].map((n) => thread(`会话 ${n}`, { pinned: n === 4 })),
+      ...[1, 2, 3, 4].map((n) =>
+        thread(`其他 ${n}`, { project_id: other.id, cwd: other.cwd }),
+      ),
+    ],
+    hasMore: true,
+    onFilter: (id: string | null) => filters.push(id),
+  };
+  const { rerender } = render(<ProjectNavigation {...props} />);
+  const first = within(
+    screen.getByRole("region", { name: "当前项目 项目会话" }),
+  );
+  const second = within(
+    screen.getByRole("region", { name: "另一个项目 项目会话" }),
+  );
+  const links = () =>
+    first
+      .getAllByRole("link")
+      .map((row) => row.querySelector("strong")?.textContent);
+  assert.deepEqual(links(), ["会话 4", "会话 1", "会话 5"]);
+  assert.equal(
+    first.getByRole("link", { current: "page" }).textContent,
+    "会话 5",
+  );
+  assert.equal(
+    first.getByTitle("已加载 5 个会话，项目共 31 个").textContent,
+    "31",
+  );
+  const toggle = first.getByRole("button", {
+    name: "展开 2 条",
+    expanded: false,
+  });
+  fireEvent.click(toggle);
+  assert.deepEqual(links(), ["会话 4", "会话 1", "会话 2", "会话 3", "会话 5"]);
+  assert.equal(second.getAllByRole("link").length, 3);
+  assert.deepEqual(filters, []);
+  fireEvent.click(first.getByRole("button", { name: "收起", expanded: true }));
+  assert.equal(links().length, 3);
+  fireEvent.click(first.getByRole("button", { name: "查看全部 31 条" }));
+  assert.deepEqual(filters, [project.id]);
+  rerender(
+    <ProjectNavigation
+      {...props}
+      selectedProjectId={project.id}
+      threads={props.threads.slice(0, 5)}
+    />,
+  );
+  assert.equal(links().length, 5);
+  assert.ok(!first.queryByRole("button", { name: /展开 \d+ 条/ }));
+  assert.ok(screen.getByRole("button", { name: "加载更多会话" }));
+});
+
+test("search results bypass previews, omit unrelated groups and use match counts", () => {
+  const props = {
+    ...defaults,
+    projects: [
+      { ...project, thread_count: 50 },
+      { ...project, id: "other", name: "空项目", cwd: "C:\\other" },
+    ],
+    threads: Array.from({ length: 5 }, (_, i) => thread(`匹配标题 ${i}`)),
+  };
+  const { rerender } = render(<ProjectNavigation {...props} searching />);
+  assert.equal(screen.getAllByRole("link").length, 5);
+  assert.equal(screen.getByTitle("此视图已加载 5 个会话").textContent, "5");
+  assert.equal(screen.queryByText("空项目"), null);
+  assert.equal(screen.queryByText("50"), null);
+  rerender(<ProjectNavigation {...props} searching threads={[]} />);
+  assert.ok(screen.getByText("没有找到匹配的会话"));
+  rerender(<ProjectNavigation {...props} />);
+  assert.equal(screen.getAllByRole("link").length, 3);
+  assert.ok(screen.getByText("空项目"));
+});
+
+test("navigating into a collapsed project reveals its current conversation once", () => {
+  const props = {
+    ...defaults,
+    threads: Array.from({ length: 5 }, (_, i) => thread(`会话 ${i}`)),
+  };
+  const { rerender } = render(<ProjectNavigation {...props} />);
+  const collapse = () =>
+    fireEvent.click(screen.getByRole("button", { name: "收起会话" }));
+  collapse();
+  assert.equal(screen.queryByRole("link"), null);
+  rerender(<ProjectNavigation {...props} currentThreadId="会话 4" />);
+  assert.equal(
+    screen.getByRole("link", { current: "page" }).textContent,
+    "会话 4",
+  );
+  collapse();
+  rerender(
+    <ProjectNavigation
+      {...props}
+      currentThreadId="会话 4"
+      threads={props.threads.map((item) => ({ ...item }))}
+    />,
+  );
+  assert.equal(screen.queryByRole("link"), null);
+});
+
+test("recent collapses do not hide matches in search or the waiting view", () => {
+  const props = {
+    ...defaults,
+    threads: [thread("授权请求", { status: "waiting" })],
+  };
+  const { rerender } = render(<ProjectNavigation {...props} />);
+  fireEvent.click(screen.getByRole("button", { name: "收起会话" }));
+  fireEvent.click(screen.getByRole("button", { name: "收起 工作电脑 的会话" }));
+  rerender(<ProjectNavigation {...props} searching />);
+  assert.ok(screen.getByRole("link", { name: /授权请求/ }));
+  rerender(<ProjectNavigation {...props} view="waiting" />);
+  assert.ok(screen.getByRole("link", { name: /授权请求/ }));
+  rerender(<ProjectNavigation {...props} />);
+  assert.ok(screen.getByRole("button", { name: "展开 工作电脑 的会话" }));
+  assert.equal(screen.queryByRole("link"), null);
 });
 
 test("compact conversation rows show only titles and meaningful states while retaining full hover titles", () => {
@@ -157,6 +289,7 @@ test("compact conversation rows show only titles and meaningful states while ret
       onNavigate={(id) => navigated.push(id)}
     />,
   );
+  fireEvent.click(screen.getByRole("button", { name: "展开 5 条" }));
   const idle = screen.getByRole("link", { name: fullTitle });
   assert.equal(idle.textContent, fullTitle);
   assert.ok(idle.getAttribute("title")?.includes(fullTitle));
@@ -440,7 +573,9 @@ for (const [view, status] of [
           otherProject,
         ]}
         threads={[
-          thread("匹配任务", { status, archived: view === "archived" }),
+          ...Array.from({ length: 5 }, (_, i) =>
+            thread(`匹配任务 ${i}`, { status, archived: view === "archived" }),
+          ),
           thread("无关任务", {
             host_id: otherHost.id,
             project_id: otherProject.id,
@@ -453,7 +588,8 @@ for (const [view, status] of [
     assert.ok(!screen.queryByRole("region", { name: "无关项目 项目会话" }));
     assert.ok(!screen.queryByRole("region", { name: "另一台电脑 会话" }));
     assert.equal(container.querySelectorAll(".host-thread-heading").length, 1);
-    assert.equal(screen.getByTitle("此视图已加载 1 个会话").textContent, "1");
+    assert.equal(screen.getAllByRole("link").length, 5);
+    assert.equal(screen.getByTitle("此视图已加载 5 个会话").textContent, "5");
     assert.ok(!screen.queryByText("99"));
     assert.ok(!screen.queryByText("当前视图没有会话"));
   });

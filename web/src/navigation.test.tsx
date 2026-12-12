@@ -173,6 +173,8 @@ test("large and small machines retain separate reachable conversation regions", 
     name: "Windows 节点 会话列表",
   });
   const linux = screen.getByRole("region", { name: "Linux 节点 会话列表" });
+  assert.equal(within(windows).getAllByRole("link").length, 3);
+  fireEvent.click(within(windows).getByRole("button", { name: "展开 47 条" }));
   assert.equal(within(windows).getAllByRole("link").length, 50);
   assert.equal(within(linux).getAllByRole("link").length, 1);
   assert.ok(within(linux).getByRole("link", { name: /Linux 唯一会话/ }));
@@ -460,6 +462,93 @@ test("node lists contain project groups in supplied order, keep empty projects s
   fireEvent.click(screen.getByRole("button", { name: /空项目/ }));
   assert.deepEqual(filtered, ["空项目"]);
   assert.equal(screen.queryByText("此项目还没有会话"), null);
+});
+
+test("large inventories keep loaded projects reachable and collapse the rest per machine", () => {
+  const filters: (string | null)[] = [];
+  const projects = [
+    ...Array.from({ length: 104 }, (_, n) =>
+      project(`项目 ${n}`, "linux", {
+        cwd: `/p/${n}`,
+        thread_count: n ? 2 : 0,
+      }),
+    ),
+    project("另一台机器", "windows"),
+  ];
+  const props = {
+    ...defaults,
+    projects,
+    threads: [
+      thread("最近会话", "linux", { project_id: "项目 102" }),
+      thread("当前会话", "linux", { project_id: "项目 103" }),
+      thread("第二台机器上的会话", "windows"),
+    ],
+    currentThreadId: "当前会话",
+    onFilter: (id: string | null) => filters.push(id),
+    hostPages: { linux: { hasMore: true, loading: false } },
+  };
+  const { rerender } = render(<ProjectNavigation {...props} />);
+  const linux = within(
+    screen.getByRole("region", { name: "Linux 节点 会话列表" }),
+  );
+  const rows = () => linux.getAllByRole("region", { name: /项目会话$/ });
+  assert.equal(rows().length, 5);
+  assert.ok(linux.getByText("项目 0"));
+  assert.ok(linux.getByText("项目 2"));
+  assert.ok(!linux.queryByText("项目 3"));
+  assert.ok(linux.getByRole("link", { name: "最近会话" }));
+  assert.ok(linux.getByRole("link", { name: "当前会话", current: "page" }));
+  assert.ok(screen.getByRole("link", { name: "第二台机器上的会话" }));
+  const other = linux.getByRole("button", {
+    name: "其他 99 个项目",
+    expanded: false,
+  });
+  fireEvent.click(other);
+  assert.equal(rows().length, 104);
+  assert.equal(other.getAttribute("aria-expanded"), "true");
+  assert.ok(linux.getByText("项目 101"));
+  fireEvent.click(other);
+  assert.equal(rows().length, 5);
+  assert.ok(linux.getByRole("button", { name: "加载 Linux 节点 的更多会话" }));
+  assert.deepEqual(filters, []);
+  rerender(<ProjectNavigation {...props} searching />);
+  assert.equal(rows().length, 2);
+  assert.ok(!linux.queryByRole("button", { name: /其他 .* 个项目/ }));
+  rerender(
+    <ProjectNavigation {...props} selectedProjectId="项目 101" threads={[]} />,
+  );
+  assert.ok(linux.getByText("项目 101"));
+  assert.ok(!linux.queryByRole("button", { name: /其他 .* 个项目/ }));
+});
+
+test("expanding an unloaded project opens its filter and shows the returned threads", () => {
+  const filters: (string | null)[] = [];
+  const projects = Array.from({ length: 5 }, (_, i) =>
+    project(`未加载 ${i}`, "linux", { cwd: `/work/${i}` }),
+  );
+  const props = {
+    ...defaults,
+    projects,
+    onFilter: (id: string | null) => filters.push(id),
+  };
+  const { rerender } = render(<ProjectNavigation {...props} />);
+  assert.ok(!screen.queryByRole("button", { name: /其他 .* 个项目/ }));
+  const group = within(
+    screen.getByRole("region", { name: "未加载 4 项目会话" }),
+  );
+  fireEvent.click(
+    group.getByRole("button", { name: "展开会话", expanded: false }),
+  );
+  assert.deepEqual(filters, ["未加载 4"]);
+  rerender(
+    <ProjectNavigation
+      {...props}
+      selectedProjectId="未加载 4"
+      threads={[thread("加载的会话", "linux", { project_id: "未加载 4" })]}
+    />,
+  );
+  assert.ok(group.getByRole("link", { name: "加载的会话" }));
+  assert.ok(group.getByRole("button", { name: "收起会话", expanded: true }));
 });
 
 test("threads without project IDs match their node's directory or retain separate directory and unassigned groups", () => {

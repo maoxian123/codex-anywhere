@@ -1734,61 +1734,6 @@ svg {
   padding: 3px 9px 8px;
   gap: 8px;
 }
-.composer-settings {
-  flex: 1;
-  min-width: 0;
-}
-.composer-settings > summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 100%;
-  min-height: 30px;
-  padding: 4px 7px;
-  border-radius: 6px;
-  list-style: none;
-  cursor: pointer;
-  font-size: 11px;
-  color: #91a8b3;
-}
-.composer-settings > summary::-webkit-details-marker {
-  display: none;
-}
-.composer-settings > summary:hover,
-.composer-settings[open] > summary {
-  background: #2b3d40;
-  color: #c4d4c4;
-}
-.composer-settings > summary > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.composer-settings > summary > svg,
-.composer-settings > summary > i {
-  flex-shrink: 0;
-}
-.composer-settings > summary > i {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: #dfba73;
-}
-.composer-settings-panel {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: calc(100% + 8px);
-  z-index: 20;
-  padding: 4px;
-  border: 1px solid #455b48;
-  border-radius: 10px;
-  background: #1d2b22;
-  box-shadow: 0 10px 30px #0005;
-}
-.composer-settings-panel .thread-execution-controls {
-  border-top: 0;
-}
 .composer-tools,
 .composer-actions {
   display: flex;
