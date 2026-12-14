@@ -37,6 +37,7 @@ from .async_questions import (
 )
 from .broker import Broker, install_full_writes
 from .execution import execution_settings, require_runtime_settings
+from .forks import fork_origin, fork_payload
 from .history import history_command_applied
 from .hosts import register_host_routes
 from .message_queue import (
@@ -1053,6 +1054,31 @@ def create_app(test_config=None):
         command = _issue_command(host, thread, "thread.start", payload, key)
         return jsonify(thread=thread.as_dict(), command=command), 202
 
+    @app.post("/api/threads/<thread_id>/fork")
+    @_command_locked
+    def fork_thread(thread_id):
+        body = _json()
+        item_id = _identifier(body.get("item_id"), "item_id")
+        client_id = _identifier(body.get("client_id"), "client_id")
+        if len(client_id) > 200 or set(body) - {"item_id", "client_id"}:
+            raise ValueError("会话分支请求参数无效")
+        key = f"thread.fork:{client_id}"
+        existing = Command.query.filter_by(idempotency_key=key).first()
+        if existing:
+            if (
+                existing.payload.get("_source_thread_id") != thread_id
+                or existing.payload.get("_source_item_id") != item_id
+            ):
+                return jsonify(error="同一个请求 ID 对应了不同的分支位置"), 409
+            return jsonify(command=existing.as_dict()), 202
+        source = _get_thread(thread_id)
+        host = _online_host(source.host_id)
+        if "threadFork" not in (host.capabilities or []):
+            return jsonify(error="该节点暂不支持会话分支，请更新 Codex CLI 和节点并重启节点"), 409
+        payload = fork_payload(source, item_id)
+        command = _issue_command(host, None, "thread.fork", payload, key)
+        return jsonify(command=command), 202
+
     @app.get("/api/threads/<thread_id>")
     def thread_detail(thread_id):
         with app.extensions["broker"].command_lock:
@@ -1101,6 +1127,7 @@ def create_app(test_config=None):
             items=displayed_items,
             interactions=[i.as_dict() for i in interactions],
             message_queue=queue_state(thread),
+            forked_from=fork_origin(thread),
             **page_info,
         )
 

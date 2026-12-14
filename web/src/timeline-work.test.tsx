@@ -2,6 +2,7 @@ import "./test-dom";
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -42,6 +43,171 @@ const base: TimelineProps = {
 function groupToggle(container: HTMLElement) {
   return container.querySelector<HTMLElement>(".work-process > summary")!;
 }
+
+const fork = {
+  thread: {
+    id: "thread-1",
+    host_id: "h",
+    native_id: "native",
+    title: "原会话",
+    cwd: "/work",
+    status: "idle",
+    created_at: "",
+    updated_at: "",
+  },
+  host: {
+    id: "h",
+    name: "设备",
+    platform: "linux",
+    online: true,
+    capabilities: ["threadFork"],
+  },
+  draftScope: "viewer",
+  onCreated: () => {},
+};
+
+test("message forks only target a turn's first question and final, settled answer", () => {
+  const items = [
+    item("q", "user_message", "one", { text: "原问题" }),
+    item("extra", "userMessage", "one", { text: "补充" }),
+    item("partial", "agentMessage", "one", { text: "中途消息" }),
+    item("answer", "agent_message", "one", {
+      text: "回复",
+      phase: "final_answer",
+    }),
+    item("steer", "steeringUserMessage", "two", {
+      status: "accepted",
+      text: "中途追加",
+    }),
+    item("form", "userMessage", "two", {
+      input: [{ text: "<send_user_message_question_reply>" }],
+      _displayText: "表单回复",
+    }),
+    item("empty", "userMessage", "three", { input: [{ type: "image" }] }),
+    item("progress", "agentMessage", "four", {
+      phase: "commentary",
+      text: "正在处理",
+    }),
+    item("stream", "agentMessage", "five", { text: "占位" }),
+    item("pending", "agentMessage", "six", { _pending: true, text: "待完成" }),
+    item("running", "agentMessage", "seven", {
+      status: "inProgress",
+      text: "进行中",
+    }),
+    item("missing", "userMessage", "", { text: "缺少轮次" }),
+  ];
+  const { container } = render(
+    <Timeline
+      {...base}
+      fork={fork}
+      items={items}
+      streams={{ stream: { id: "stream", kind: "message", text: "实时流" } }}
+    />,
+  );
+  assert.deepEqual(
+    Array.from(
+      container.querySelectorAll(".message-fork"),
+      (button) => button.closest("article")?.dataset.itemId,
+    ),
+    ["hub-q", "hub-answer"],
+  );
+});
+
+test("message forks explain why a node or turn is unavailable before sending", () => {
+  const items = [item("q", "userMessage", "one", { text: "提问" })];
+  const view = render(
+    <Timeline
+      {...base}
+      items={items}
+      fork={{ ...fork, host: { ...fork.host, capabilities: [] } }}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "从这条消息分支" }));
+  assert.ok(screen.getByText(/请升级设备/));
+  assert.equal(screen.queryByRole("button", { name: "创建分支" }), null);
+  view.rerender(
+    <Timeline
+      {...base}
+      items={items}
+      fork={{ ...fork, host: { ...fork.host, online: false } }}
+    />,
+  );
+  assert.ok(screen.getByText(/设备已离线/));
+  view.rerender(
+    <Timeline
+      {...base}
+      items={items}
+      fork={{ ...fork, thread: { ...fork.thread, history_stale: true } }}
+    />,
+  );
+  assert.ok(screen.getByText(/历史尚未同步/));
+  view.rerender(
+    <Timeline
+      {...base}
+      items={items}
+      fork={{ ...fork, thread: { ...fork.thread, active_turn_id: "one" } }}
+    />,
+  );
+  assert.ok(screen.getByText(/仍在进行/));
+  assert.equal(screen.queryByRole("button", { name: "创建分支" }), null);
+  fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+  assert.equal(screen.queryByRole("dialog"), null);
+});
+
+test("message forks submit once on an older answer and never retry an uncertain command", async (t) => {
+  const requests = t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ command: { id: "cmd", status: "unknown" } }),
+  );
+  const items = [item("a", "agentMessage", "one", { text: "已回答" })];
+  render(
+    <Timeline
+      {...base}
+      items={items}
+      fork={{
+        ...fork,
+        thread: { ...fork.thread, status: "running", active_turn_id: "two" },
+      }}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "从这条回复分支" }));
+  assert.ok(screen.getByText(/包含这一轮/));
+  const submit = screen.getByRole("button", { name: "创建分支" });
+  fireEvent.click(submit);
+  fireEvent.click(submit);
+  assert.ok(screen.getByRole("button", { name: "停止等待" }));
+  assert.ok(await screen.findByText(/避免重复创建分支/));
+  assert.equal(screen.queryByRole("button", { name: "创建分支" }), null);
+  assert.equal(requests.mock.callCount(), 1);
+});
+
+test("stopping a fork wait ignores a late command result", async (t) => {
+  let finish!: (value: Response) => void;
+  const response = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
+  const requests = t.mock.method(globalThis, "fetch", () => response);
+  const onCreated = t.mock.fn();
+  const items = [item("a", "agentMessage", "one", { text: "已回答" })];
+  render(<Timeline {...base} items={items} fork={{ ...fork, onCreated }} />);
+  fireEvent.click(screen.getByRole("button", { name: "从这条回复分支" }));
+  fireEvent.click(screen.getByRole("button", { name: "创建分支" }));
+  fireEvent.click(screen.getByRole("button", { name: "停止等待" }));
+  assert.equal(screen.queryByRole("dialog"), null);
+  await act(async () => {
+    finish(
+      Response.json({
+        command: {
+          id: "cmd",
+          status: "completed",
+          result: { thread: { ...fork.thread, id: "child" } },
+        },
+      }),
+    );
+    await response;
+  });
+  assert.equal(requests.mock.callCount(), 1);
+  assert.equal(onCreated.mock.callCount(), 0);
+});
 
 test("accepted async steering answers stay visible between work groups", () => {
   const answer = item("answer", "steeringUserMessage", "turn-1", {

@@ -655,6 +655,32 @@ Node image bridge: POST `/api/node/assets` using bearer auth, multipart `file` a
 
 Output extraction is bounded to 16 images and 40 MiB per native item, with 20 MiB and 25 million pixels per image. Excess output images are skipped with a log warning. Reads themselves are capped even if a file grows after its metadata check. Hub attachment reads and downloads must resolve inside its asset directory and handle missing files without an internal error.
 
+## Message-based conversation forks
+
+An authenticated, CSRF-protected `POST /api/threads/<id>/fork` accepts a hub
+`item_id` and a unique `client_id`. Reusing the same request ID for the same
+source and item returns the journaled command. Reusing it for a different
+anchor is a conflict. The hub resolves the native thread and turn on the
+source host from synchronized history. It accepts the first user question
+or the last final assistant answer of a finished turn. Intermediate output,
+steering, pending items, form replies and active turns are ineligible.
+
+The node advertises `threadFork` with a recognized Codex CLI version starting
+at 0.177.3. The hub journals a host-level `thread.fork` before delivery and
+returns HTTP 202. The node uses native `thread/fork` with `beforeTurnId` for
+a question or inclusive `lastTurnId` for an answer, `excludeTurns` and
+`deferGoalContinuation`. The branch uses the same working directory and
+requested execution settings. Neither the source history nor the working
+tree is rewound. An uncertain result is never retried automatically.
+
+Once a new native ID is confirmed, the hub associates the command with the
+child, reconciles any existing catalog entry and loads history through the
+usual paged path. The result contains `thread`, native metadata in
+`native_thread` and, for questions, an optional plain-text `draft`. The browser
+prefills an empty child draft without sending anything or attaching files.
+Thread detail includes `forked_from` with the source `thread_id`, `item_id`
+and title when available. Public read-only snapshots remain independent.
+
 ## Read-only conversation sharing
 
 Authenticated `GET /api/threads/<id>/share` returns the current link metadata or null, a revision of the ordered text preview, the preview messages and a partial-history indicator. This projection reads only stored user messages, accepted steering and final answers. It excludes question reply envelopes, injected reference excerpts, pending output, tools, approvals and native metadata. Preview uses the latest 1,000 candidate rows, with a maximum of 300 whole messages and 1 MiB of UTF-8 text.

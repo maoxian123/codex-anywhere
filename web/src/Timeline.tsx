@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
   AlertCircle,
@@ -27,6 +27,12 @@ import {
 import type { Asset, Item, Reference, StreamItem } from "./types";
 import { json, list, object, safeLink, string, timeLabel } from "./utils";
 import { galleryAssets } from "./markdown-assets";
+import {
+  ForkButton,
+  ForkDialog,
+  forkTargets,
+  type ForkContext,
+} from "./ThreadFork";
 import { api, errorText } from "./api";
 import {
   activeWorkLabel,
@@ -38,6 +44,7 @@ import {
 } from "./timeline-work";
 
 export type TimelineProps = {
+  fork?: ForkContext;
   items: Item[];
   streams: Record<string, StreamItem>;
   busy: boolean;
@@ -95,12 +102,14 @@ function boundedJson(value: unknown) {
 function NativeTimelineItem({
   item,
   stream,
+  onFork,
   onImage,
   onNavigate,
   full = false,
 }: {
   item: Item;
   stream?: StreamItem;
+  onFork?: (item: Item) => void;
   onImage: TimelineProps["onImage"];
   onNavigate: TimelineProps["onNavigate"];
   full?: boolean;
@@ -141,6 +150,7 @@ function NativeTimelineItem({
           <span>你</span>
           <time>{timeLabel(item.created_at)}</time>
           <CopyButton text={messageText(item)} label="复制消息" />
+          {onFork && <ForkButton item={item} onFork={onFork} />}
         </div>
         <div className="user-bubble">
           <p className="user-text">{messageText(item)}</p>
@@ -183,6 +193,7 @@ function NativeTimelineItem({
             <time>{timeLabel(item.created_at)}</time>
           )}
           <CopyButton text={text} label="复制回复" />
+          {onFork && <ForkButton item={item} onFork={onFork} />}
         </div>
         <div className="agent-body">
           <Markdown text={text} assets={assets} {...common} />
@@ -416,6 +427,7 @@ function NativeTimelineItem({
 function TimelineItem(props: {
   item: Item;
   stream?: StreamItem;
+  onFork?: (item: Item) => void;
   onImage: TimelineProps["onImage"];
   onNavigate: TimelineProps["onNavigate"];
   reveal?: boolean;
@@ -597,6 +609,7 @@ function WorkProcess({
 }
 
 export default function Timeline({
+  fork,
   items,
   streams,
   busy,
@@ -613,6 +626,8 @@ export default function Timeline({
   const endRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [nearBottom, setNearBottom] = useState(true);
+  const [forkPoint, setForkPoint] = useState<Item | null>(null);
+  const targets = useMemo(() => forkTargets(items, messageText), [items]);
   const previousLastItem = useRef("");
   const revealedTarget = useRef("");
   const targetHighlight = useRef<{
@@ -785,6 +800,11 @@ export default function Timeline({
           ) : (
             <TimelineItem
               key={`item:${unit.key}`}
+              onFork={
+                fork && !unit.entry.stream && targets.has(unit.entry.item.id)
+                  ? setForkPoint
+                  : undefined
+              }
               item={unit.entry.item}
               stream={unit.entry.stream}
               reveal={
@@ -811,6 +831,15 @@ export default function Timeline({
           )}
         <div ref={endRef} className="timeline-end" />
       </div>
+      {fork && forkPoint && (
+        <ForkDialog
+          context={fork}
+          item={forkPoint}
+          preview={messageText(forkPoint)}
+          importing={importing}
+          onClose={() => setForkPoint(null)}
+        />
+      )}
       {!nearBottom && items.length > 0 && (
         <button
           className="scroll-bottom"

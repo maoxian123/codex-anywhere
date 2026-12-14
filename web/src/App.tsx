@@ -28,6 +28,7 @@ import SettingsPage from "./SettingsPage";
 import Timeline from "./Timeline";
 import OwnershipPanel from "./OwnershipPanel";
 import ShareDialog from "./ShareDialog";
+import { ForkSource } from "./ThreadFork";
 import { useThreadOwnership, writerConflict } from "./useThreadOwnership";
 import { commandFailure, eventFailure } from "./runtime-errors";
 import {
@@ -1607,6 +1608,9 @@ function Workspace({
           />
         ) : route.id ? (
           <>
+            {detail?.thread.id === route.id && detail.forked_from && (
+              <ForkSource source={detail.forked_from} onNavigate={navigate} />
+            )}
             {detail?.thread.last_error &&
               !historyNeedsRefresh(detail.thread.last_error) && (
                 <div className="thread-error">
@@ -1650,6 +1654,32 @@ function Workspace({
             )}
             <Timeline
               key={route.id}
+              fork={
+                detail?.thread.id === route.id
+                  ? {
+                      thread: detail.thread,
+                      host: selectedHost,
+                      draftScope: session.username || "admin",
+                      onCreated: (child) => {
+                        if (
+                          removedHosts.current.has(child.host_id) ||
+                          selectedRef.current !== route.id
+                        )
+                          return;
+                        setSidebarView("all");
+                        setProjectFilter((current) =>
+                          current && current !== child.project_id
+                            ? null
+                            : current,
+                        );
+                        setSearch("");
+                        markConversationActivity(child);
+                        navigate(child.id);
+                        scheduleRefresh(true);
+                      },
+                    }
+                  : undefined
+              }
               items={detail?.items || []}
               streams={streams}
               busy={busyStatus(detail?.thread.status)}

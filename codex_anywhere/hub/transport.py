@@ -16,6 +16,7 @@ from .async_questions import (
     reply_display_text,
 )
 from .execution import project_effective_settings
+from .forks import project_fork
 from .history import project_history
 from .message_queue import CONTROL_KINDS, mark_queue_paused
 from .models import Asset, Command, Event, Host, Interaction, Item, Thread, db
@@ -347,10 +348,10 @@ def _project(thread, method, params, live=True):
             command = Command.query.filter_by(
                 id=params.get("commandId"), thread_id=thread.id, host_id=thread.host_id
             ).first()
-            if command and command.kind in {"thread.start", "turn.start"}:
+            if command and command.kind in {"thread.start", "thread.fork", "turn.start"}:
                 newer = Command.query.filter(
                     Command.thread_id == thread.id,
-                    Command.kind.in_(["thread.start", "turn.start"]),
+                    Command.kind.in_(["thread.start", "thread.fork", "turn.start"]),
                     Command.created_at > command.created_at,
                 ).first()
                 if not newer:
@@ -666,6 +667,8 @@ def _persist_node_message(app, host_id, message, defer_hello=False):
                     command.result, dict
                 ):
                     command.result = {**(previous_result or {}), **command.result}
+                if command.status == "completed" and command.kind == "thread.fork":
+                    project_fork(host, command)
                 if command.status == "completed" and command.kind == "project.open":
                     result = command.result or {}
                     directory = result.get("project", result)

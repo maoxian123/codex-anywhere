@@ -208,6 +208,84 @@ function setup(
   };
 }
 
+test("forking a question opens an editable draft and its source link returns to the original draft", async () => {
+  const server = setup({ native_id: "native-parent" }, "/tasks/t1", [
+    "threadFork",
+  ]);
+  const child = {
+    ...server.thread,
+    id: "fork",
+    native_id: "native-child",
+    title: "分支 · 集成测试任务",
+  };
+  const item = {
+    id: "question",
+    native_id: "native-question",
+    thread_id: "t1",
+    turn_id: "turn",
+    type: "userMessage",
+    data: { text: "消息预览", _truncated: true },
+  };
+  const mutations: string[] = [];
+  let payload: { item_id: string; client_id: string } | undefined;
+  server.intercept((path, init) => {
+    if (init?.method === "POST") mutations.push(path);
+    if (path === "/api/threads/t1?item_limit=100")
+      return Response.json({
+        thread: server.thread,
+        items: [item],
+        interactions: [],
+      });
+    if (path === "/api/threads/t1/fork") {
+      payload = JSON.parse(String(init?.body));
+      server.threads.push(child);
+      return Response.json(
+        {
+          command: {
+            id: "fork-command",
+            status: "completed",
+            kind: "thread.fork",
+            result: { thread: child, draft: "完整消息内容" },
+          },
+        },
+        { status: 202 },
+      );
+    }
+    if (path === "/api/threads/fork?item_limit=100")
+      return Response.json({
+        thread: child,
+        items: [],
+        interactions: [],
+        forked_from: {
+          thread_id: "t1",
+          item_id: "question",
+          title: server.thread.title,
+        },
+      });
+  });
+  const composer = await screen.findByRole("textbox", {
+    name: "发送消息给 Codex",
+  });
+  fireEvent.change(composer, { target: { value: "源会话草稿" } });
+  fireEvent.click(
+    await screen.findByRole("button", { name: "从这条消息分支" }),
+  );
+  assert.ok(screen.getByText(/只把此消息的文字放进草稿/));
+  fireEvent.click(screen.getByRole("button", { name: "创建分支" }));
+  const source = await screen.findByRole("button", { name: /回到原消息/ });
+  assert.equal(window.location.pathname, "/tasks/fork");
+  assert.equal(payload?.item_id, "question");
+  assert.match(payload?.client_id ?? "", /^[a-f0-9-]{36}$/);
+  assert.ok(screen.getByDisplayValue("完整消息内容"));
+  fireEvent.click(source);
+  assert.ok(await screen.findByDisplayValue("源会话草稿"));
+  assert.equal(
+    window.location.pathname + window.location.search,
+    "/tasks/t1?item=question",
+  );
+  assert.deepEqual(mutations, ["/api/threads/t1/fork"]);
+});
+
 for (const registration of [
   { status: "registered", refresh_required: true },
   { status: "pending" },

@@ -10,6 +10,7 @@ import logging
 import math
 import platform
 import random
+import re
 import time
 from pathlib import Path
 
@@ -48,6 +49,17 @@ OUTBOX_WINDOW = 100
 STABLE_CONNECTION_SECONDS = 30.0
 COMPLETION_IDLE_SECONDS = 120.0
 THREAD_RELEASE_TIMEOUT = 8.0
+
+
+def _supports_thread_fork(runtime: CodexRuntime) -> bool:
+    # Older app-servers may silently ignore an unknown boundary and copy later
+    # turns. Only advertise versions verified to support BOTH cutoff fields.
+    version = getattr(runtime, "version", None)
+    agent = version.get("userAgent") if isinstance(version, dict) else None
+    if not isinstance(agent, str):
+        return False
+    match = re.match(r"codex_anywhere/(\d{1,5})\.(\d{1,5})\.(\d{1,5})(?:\s|$)", agent)
+    return bool(match and tuple(map(int, match.groups())) >= (0, 177, 3))
 
 
 def pair_node(
@@ -486,6 +498,7 @@ class NodeService:
                             "completionIdleRelease",
                             "serviceTierWrite",
                             "desktopProjects",
+                            *(["threadFork"] if _supports_thread_fork(self.runtime) else []),
                         ],
                     }
                 )
@@ -826,6 +839,8 @@ class NodeService:
                 self._require_takeover_request(thread_id, payload)
                 await self._resume_thread(runtime, thread_id)
             return {"ownership": await self._publish_ownership(thread_id)}
+        if kind == "thread.fork":
+            return await self._fork_thread(runtime, command)
         if kind == "thread.start":
             cwd = str(resolve_path(payload["cwd"], directory=True))
             settings, revision = requested_settings(payload)
@@ -946,6 +961,60 @@ class NodeService:
             applied,
             raw_result=result,
             mode_event_version=mode_event_version,
+        )
+
+    async def _fork_thread(self, runtime: CodexRuntime, command: dict) -> dict:
+        if not _supports_thread_fork(runtime):
+            raise ValueError("按消息分支需要 Codex CLI 0.177.3 或更高版本")
+        payload = command["payload"]
+        source = payload.get("native_thread_id")
+        turn = payload.get("turn_id")
+        if not all(isinstance(value, str) and value.strip() for value in (source, turn)):
+            raise ValueError("创建分支需要原会话和轮次 ID")
+        boundary = payload.get("boundary")
+        if boundary not in ("before", "after"):
+            raise ValueError("分支起点无效")
+        cwd = str(resolve_path(payload["cwd"], directory=True))
+        settings, revision = requested_settings(payload)
+        await self.capabilities.validate(runtime, cwd, settings)
+        cutoff = "beforeTurnId" if boundary == "before" else "lastTurnId"
+        result = await runtime.request(
+            "thread/fork",
+            {
+                "threadId": source,
+                cutoff: turn,
+                "cwd": cwd,
+                "excludeTurns": True,
+                "deferGoalContinuation": True,
+                **thread_overrides(settings),
+            },
+        )
+        thread = result.get("thread") if isinstance(result, dict) else None
+        child = thread.get("id") if isinstance(thread, dict) else None
+        if (
+            not isinstance(child, str)
+            or not child.strip()
+            or len(child) > 200
+            or child == source
+            or thread.get("forkedFromId") not in (None, source)
+            or child in runtime.loaded_threads
+            or self.store.thread_cwd(child) is not None
+        ):
+            # The RPC may already have persisted a child. Do not retry the fork
+            # or send a rename to an unverified thread.
+            raise RuntimeGone("Codex 未返回可靠的新分支 ID，请先检查会话列表")
+        self.store.save_thread(child, cwd)
+        runtime.loaded_threads.add(child)
+        title = payload.get("title")
+        if isinstance(title, str) and title.strip():
+            try:
+                await runtime.request("thread/name/set", {"threadId": child, "name": title.strip()})
+            except (RpcError, RuntimeGone, OSError):
+                log.warning("Codex created a branch but could not confirm its name")
+        # History follows the paginated read path, even if a peer sent turns.
+        metadata = {k: v for k, v in thread.items() if k != "turns"}
+        return self._execution_result(
+            runtime, command, child, {**result, "thread": metadata}, revision, settings
         )
 
     async def _resume_thread(self, runtime: CodexRuntime, thread_id: str) -> dict:

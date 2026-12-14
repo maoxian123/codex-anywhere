@@ -192,6 +192,7 @@ export type InteractionPage = {
 };
 export type ThreadDetail = {
   thread: Thread;
+  forked_from?: { thread_id: string; item_id: string; title: string } | null;
   items: Item[];
   interactions: Interaction[];
   message_queue?: MessageQueueState;

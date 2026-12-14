@@ -10,12 +10,9 @@ import time
 
 from flask import abort, current_app, jsonify, request, send_from_directory
 
-from .async_questions import REPLY_OPEN
 from .models import ConversationShare, Item, db
-from .references import REFERENCE_NOTICE
+from .presentation import REPLY_TYPES, USER_TYPES, conversation_message
 
-USER_TYPES = ("userMessage", "user_message", "steeringUserMessage")
-REPLY_TYPES = ("agentMessage", "agent_message")
 MAX_MESSAGES = 300
 MAX_BYTES = 1024 * 1024
 TOKEN = re.compile(r"[0-9a-f]{32}\.[0-9a-f]{64}")
@@ -34,45 +31,6 @@ def _share_id(token):
         return None
     share_id = token[:32]
     return share_id if hmac.compare_digest(token, _token(share_id)) else None
-
-
-def _message(kind, data):
-    if not isinstance(data, dict) or data.get("_pending"):
-        return None
-    if kind == "steeringUserMessage" and data.get("status") != "accepted":
-        return None
-    if data.get("status") in ("inProgress", "in_progress", "running", "started", "failed"):
-        return None
-    if kind in REPLY_TYPES and data.get("phase") not in (None, "final_answer", "finalAnswer"):
-        return None
-
-    parts = data.get("content") or data.get("input")
-    texts = [
-        part["text"]
-        for part in (parts if isinstance(parts, list) else [])
-        if isinstance(part, dict)
-        and part.get("type") == "text"
-        and isinstance(part.get("text"), str)
-    ]
-    text = data.get("_displayText", data.get("text", "\n\n".join(texts)))
-    if not isinstance(text, str) or not text.strip():
-        return None
-    if kind in USER_TYPES:
-        # The hub also stores a human-readable form of question replies. Check
-        # the underlying envelope even when the display text has been replaced.
-        if any(
-            isinstance(value, str) and REPLY_OPEN in value
-            for value in (text, data.get("text"), *texts)
-        ):
-            return None
-        # Imported history may lack _displayText, leaving injected references.
-        text = text.partition("\n\n" + REFERENCE_NOTICE)[0]
-        if not text.strip() or text.lstrip().startswith(
-            ("<environment_context>", "# AGENTS.md instructions for ")
-        ):
-            return None
-        return {"role": "user", "text": text}
-    return {"role": "assistant", "text": text}
 
 
 def _preview(thread):
@@ -95,7 +53,7 @@ def _preview(thread):
         if index == 1000 or len(messages) == MAX_MESSAGES:
             partial = True
             break
-        message = _message(kind, data)
+        message = conversation_message(kind, data)
         if not message:
             continue
         size = len(message["text"].encode())
