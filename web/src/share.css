@@ -1,0 +1,268 @@
+.shared-page {
+  --bg: #fbfcfb;
+  --text: #192825;
+  --border: #dce5e1;
+  --muted: #596c67;
+  --teal: #126d5a;
+  --teal-dim: #e4f4ed;
+  --raised: #eff3f2;
+  margin: 0;
+  color: var(--text);
+  background: var(--bg);
+  font:
+    16px/1.8 system-ui,
+    "PingFang SC",
+    "Microsoft YaHei",
+    sans-serif;
+  -webkit-text-size-adjust: 100%;
+}
+
+@media (prefers-color-scheme: dark) {
+  .shared-page {
+    --bg: #141b20;
+    --text: #dce4e8;
+    --border: #303e46;
+    --muted: #9fafb7;
+    --teal: #88dfc5;
+    --teal-dim: #213d37;
+    --raised: #202c33;
+  }
+}
+
+.shared-reader {
+  width: min(47rem, calc(100% - 2.5rem));
+  margin: auto;
+  padding: clamp(24px, 6vw, 64px) 0;
+}
+
+.shared-reader > header {
+  padding-bottom: 1.6rem;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 2rem;
+}
+
+.shared-masthead,
+.shared-meta,
+.shared-masthead > span,
+.shared-byline,
+.shared-byline label {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+}
+
+.shared-masthead {
+  color: var(--teal);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.shared-masthead > span {
+  margin-left: auto;
+  font-size: 13px;
+  font-weight: 500;
+  background: var(--teal-dim);
+  border-radius: 2em;
+  padding: 3px 11px;
+}
+
+.shared-reader > header h1 {
+  font-size: clamp(24px, 4vw, 34px);
+  letter-spacing: -0.02em;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  margin: 1.1em 0 0.4em;
+}
+
+.shared-meta,
+.shared-reader > footer,
+.shared-note,
+.shared-status p {
+  color: var(--muted);
+  font-size: 0.875em;
+}
+
+.shared-meta {
+  flex-wrap: wrap;
+  gap: 0.2em 1em;
+}
+
+.shared-reader > footer {
+  border-top: 1px solid var(--border);
+  margin-top: 3em;
+  padding-top: 1.5em;
+  text-align: center;
+}
+
+.shared-status {
+  text-align: center;
+  padding: 30vh 20px 0;
+}
+
+.shared-status svg {
+  color: var(--teal);
+}
+
+.shared-status h1 {
+  margin: 0.75em 0 0;
+  font-size: 1.4em;
+}
+
+.shared-transcript {
+  overflow-wrap: anywhere;
+  min-width: 0;
+  color: var(--text);
+  line-height: 1.8;
+}
+
+.shared-message + .shared-message {
+  margin-top: 2em;
+}
+
+.shared-byline {
+  margin-bottom: 0.5em;
+  font-size: 0.9em;
+  color: var(--teal);
+  font-weight: 600;
+}
+
+.shared-message[data-role="user"] .shared-byline {
+  color: var(--muted);
+}
+
+.shared-reader .shared-message[data-role="user"] {
+  width: fit-content;
+  max-width: 90%;
+  margin-left: auto;
+}
+
+.shared-reader .shared-message[data-role="user"] .shared-byline {
+  justify-content: flex-end;
+}
+
+.shared-plain {
+  white-space: pre-wrap;
+  background: var(--raised);
+  padding: 0.75em 1.1em;
+  border-radius: 14px;
+}
+
+.shared-byline label:has(input),
+.shared-byline button {
+  min-height: 36px;
+  cursor: pointer;
+}
+
+.shared-byline button {
+  margin-left: auto;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.shared-byline input[type="checkbox"] {
+  accent-color: var(--teal);
+  width: 18px;
+  height: 18px;
+  margin: 0 0.25em 0 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+.shared-byline input:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 3px;
+}
+
+.shared-message[data-selected="false"] > :not(.shared-byline) {
+  opacity: 0.5;
+}
+
+.shared-prose > :first-child {
+  margin-top: 0;
+}
+
+.shared-prose > :last-child {
+  margin-bottom: 0;
+}
+
+.shared-prose :is(p, ul, ol, blockquote, pre, .shared-table) {
+  margin: 0.8em 0;
+}
+
+.shared-prose :is(h1, h2, h3, h4, h5, h6) {
+  font-size: 1.08em;
+  margin: 1.25em 0 0.4em;
+  line-height: 1.45;
+}
+
+.shared-prose :is(h1, h2) {
+  font-size: 1.25em;
+}
+
+.shared-prose :is(ul, ol) {
+  padding-left: 1.55em;
+}
+
+.shared-prose .task-list-item {
+  list-style: none;
+}
+
+.shared-prose blockquote {
+  border-left: 3px solid var(--teal);
+  padding-left: 1em;
+  color: var(--muted);
+}
+
+.shared-prose hr {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 1.5em 0;
+}
+
+.shared-prose code {
+  font:
+    0.88em/1.65 ui-monospace,
+    Consolas,
+    monospace;
+}
+
+.shared-prose :not(pre) > code {
+  background: var(--raised);
+  border-radius: 4px;
+  padding: 0.1em 0.3em;
+}
+
+.shared-prose pre,
+.shared-table {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.shared-prose pre {
+  padding: 1em;
+  background: var(--raised);
+  line-height: 1.5;
+  tab-size: 4;
+}
+
+.shared-table table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 0.92em;
+}
+
+.shared-table :is(td, th) {
+  min-width: 5em;
+  padding: 0.55em 0.85em;
+  vertical-align: top;
+}
+
+.shared-table th {
+  background: var(--raised);
+}
+
+.shared-table td {
+  border-top: 1px solid var(--border);
+}

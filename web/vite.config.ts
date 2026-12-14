@@ -5,9 +5,10 @@ export default defineConfig({
   plugins: [react()],
   build: {
     rollupOptions: {
+      input: { index: "index.html", share: "share.html" },
       output: {
         manualChunks(id) {
-          if (id.includes("/highlight.js/") || id.includes("/lowlight/"))
+          if (/\/(?:highlight\.js|lowlight|rehype-highlight)\//.test(id))
             return "highlight";
           if (
             /\/(?:react-markdown|remark-|rehype-|micromark|mdast-|hast-|unist-|vfile|decode-named-character-reference|character-entities)/.test(

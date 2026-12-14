@@ -72,6 +72,7 @@ from .projects import ensure_project
 from .recent_settings import recent_settings, remember_settings, with_recent_settings
 from .references import quote_references, resolve_references
 from .settings import administrator_changes, administrator_credentials, public_settings
+from .sharing import register_sharing
 from .transport import emit, handle_node_message
 from .user_input import pending_interactions, validate_user_input
 
@@ -431,6 +432,8 @@ def create_app(test_config=None):
 
     @app.before_request
     def protect_api():
+        if request.endpoint == "public_share" and request.method == "GET":
+            return
         if request.path in {"/healthz", "/api/auth/me", "/api/hosts/pair"}:
             return
         if request.path.startswith("/api/node/") or request.path == "/ws/node":
@@ -458,6 +461,14 @@ def create_app(test_config=None):
         )
         if request.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
+        if request.endpoint in {"share_page", "public_share"}:
+            response.headers["Cache-Control"] = "no-store"
+            response.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
+            response.headers["Referrer-Policy"] = "no-referrer"
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'none'; script-src 'self'; style-src 'self'; "
+                "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+            )
         return response
 
     @app.errorhandler(ValueError)
@@ -1571,6 +1582,7 @@ def create_app(test_config=None):
                 pass
 
     web_dist = Path(os.getenv("WEB_DIST", str(Path.cwd() / "web" / "dist"))).resolve()
+    register_sharing(app, web_dist, _get_thread, _json)
 
     @app.get("/")
     @app.get("/settings")

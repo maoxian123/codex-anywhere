@@ -1,0 +1,176 @@
+.share-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 36px;
+  padding: 0 12px;
+  color: var(--text);
+  background: var(--raised);
+  border: 1px solid #35464f;
+  border-radius: 10px;
+  font-size: 13px;
+}
+.share-trigger:hover {
+  color: var(--teal);
+  border-color: #547e77;
+}
+.modal:has(.share-manager) {
+  width: min(670px, calc(100vw - 24px));
+  padding: 22px 24px;
+  max-height: calc(100dvh - 26px);
+  overscroll-behavior: contain;
+}
+.modal:has(.share-manager) .modal-header {
+  margin-bottom: 16px;
+}
+.share-manager {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 13px;
+  line-height: 1.55;
+}
+.share-manager [role="status"] {
+  color: var(--teal);
+  font-size: 13px;
+}
+.share-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(100px, 23%);
+  gap: 14px;
+}
+.share-fields label {
+  font-size: 13px;
+  color: #aec2cb;
+}
+.share-fields :is(input, select) {
+  margin-top: 5px;
+  height: 42px;
+  padding: 6px 11px;
+}
+.share-hint,
+.published-share p,
+.share-empty {
+  font-size: 13px;
+  color: #aabdc7;
+}
+.share-warning {
+  font-size: 13px;
+  color: #edc287;
+}
+.share-toolbar,
+.share-actions,
+.share-link,
+.share-failure {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 13px;
+}
+.share-toolbar {
+  margin-block: -8px;
+}
+.share-toolbar strong,
+.share-actions > :first-child,
+.share-failure .inline-error {
+  margin-right: auto;
+}
+.share-toolbar .text-button,
+.share-actions .text-button {
+  color: var(--teal);
+}
+.share-actions {
+  flex-wrap: wrap;
+}
+.share-actions .share-danger {
+  color: var(--error);
+}
+.share-preview {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 18px 18px;
+  max-height: clamp(170px, calc(100dvh - 395px), 470px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding: 10px;
+}
+.share-preview .shared-message + .shared-message {
+  margin-top: 16px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.share-preview .shared-byline {
+  margin-bottom: 3px;
+}
+.share-preview .shared-byline button {
+  color: #b4c6cf;
+}
+.published-share {
+  overflow-wrap: anywhere;
+}
+.published-share h3 {
+  font-size: 16px;
+  margin-bottom: 5px;
+}
+.share-link {
+  margin: 18px 0 12px;
+  gap: 8px;
+}
+.share-link input {
+  min-width: 0;
+  height: 44px;
+}
+.share-link button {
+  height: 44px;
+}
+.published-share .share-actions {
+  border-top: 1px solid #354650;
+  margin-top: 18px;
+  padding-top: 12px;
+}
+@media (max-width: 1050px) {
+  .share-trigger {
+    background: none;
+    border: none;
+    padding: 0;
+    width: 40px;
+    min-height: 44px;
+    color: #aabdc7;
+  }
+  .share-trigger span {
+    display: none;
+  }
+}
+@media (max-width: 600px) {
+  .modal:has(.share-manager) {
+    padding: 16px;
+  }
+  .modal:has(.share-manager) .modal-header {
+    margin-bottom: 10px;
+  }
+  .share-manager {
+    gap: 10px;
+  }
+  .share-fields {
+    gap: 8px;
+    grid-template-columns: minmax(0, 1fr) 98px;
+  }
+  .share-fields :is(input, select),
+  .share-link input {
+    font-size: 16px;
+  }
+  .share-preview {
+    padding: 8px 12px 12px;
+  }
+  .share-actions {
+    gap: 8px;
+  }
+  .share-link .button {
+    padding: 8px 10px;
+  }
+  .share-preview .shared-byline label,
+  .share-preview .shared-byline button {
+    min-height: 44px;
+  }
+}

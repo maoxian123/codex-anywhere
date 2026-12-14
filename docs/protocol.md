@@ -655,6 +655,14 @@ Node image bridge: POST `/api/node/assets` using bearer auth, multipart `file` a
 
 Output extraction is bounded to 16 images and 40 MiB per native item, with 20 MiB and 25 million pixels per image. Excess output images are skipped with a log warning. Reads themselves are capped even if a file grows after its metadata check. Hub attachment reads and downloads must resolve inside its asset directory and handle missing files without an internal error.
 
+## Read-only conversation sharing
+
+Authenticated `GET /api/threads/<id>/share` returns the current link metadata or null, a revision of the ordered text preview, the preview messages and a partial-history indicator. This projection reads only stored user messages, accepted steering and final answers. It excludes question reply envelopes, injected reference excerpts, pending output, tools, approvals and native metadata. Preview uses the latest 1,000 candidate rows, with a maximum of 300 whole messages and 1 MiB of UTF-8 text.
+
+Authenticated CSRF-protected `POST` to the same route accepts a title, expiry in days (1, 7 or 30), the preview revision, sorted distinct zero-based selected indexes and the previous token (null for a new link). The hub reconstructs the preview and persists just the selected text and roles. A replacement revokes its predecessor atomically. `DELETE` requires the current token and the same session and CSRF checks. Deleting a thread cascades to its share. Expiration is enforced on every public read. New publications also remove expired rows.
+
+The standalone `/share#<token>` reader uses only `GET /api/public/share` with an `X-Share-Token` header and omitted credentials. The fragment keeps the capability out of request URLs. The token consists of a random share ID and a domain-separated HMAC using the hub secret. Rotating that secret invalidates previous links. A successful response contains only the title, selected messages and creation and expiration timestamps in Unix seconds. Missing, invalid, expired or revoked links all return 404. The page has no workspace navigation, active links, external media, session bootstrap or WebSocket. Sharing does not contact the node, acquire a writer lease or create commands.
+
 ## Runtime and permissions
 
 Run `codex app-server --listen stdio://`, initialize once, then `initialized`. New threads use `approvalPolicy:'on-request'`, `sandbox:'workspace-write'` unless the user explicitly selected other supported settings; resuming existing threads preserves native configuration unless explicitly overridden. Never silently disable approvals. Do not send a hardcoded model or reasoning effort by default. Drain stderr separately. Treat stdout as JSONL. On Codex process exit, fail pending RPCs and mark interactions expired through `anywhere/runtime_stopped`. Starting a new Codex process changes runtime_id. Browser disconnect does not stop node or Codex.

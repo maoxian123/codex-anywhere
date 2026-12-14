@@ -13,6 +13,8 @@ import "./Interactions.css";
 import "./InteractionAttention.css";
 import "highlight.js/styles/github-dark-dimmed.css";
 import "./message-readability.css";
+import "./share.css";
+import "./ShareDialog.css";
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

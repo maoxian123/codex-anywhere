@@ -164,6 +164,19 @@ class Thread(db.Model):
         )
 
 
+class ConversationShare(db.Model):
+    """A fixed text snapshot. Its public capability is signed, never stored."""
+
+    id = db.Column(db.String(32), primary_key=True, default=new_id)
+    thread_id = db.Column(
+        db.String(32), db.ForeignKey("thread.id", ondelete="CASCADE"), nullable=False, unique=True
+    )
+    title = db.Column(db.String(120), nullable=False)
+    messages = db.Column(db.JSON, nullable=False)
+    created_at = db.Column(db.Float, nullable=False)
+    expires_at = db.Column(db.Float, nullable=False)
+
+
 class Command(db.Model):
     __table_args__ = (
         db.Index(

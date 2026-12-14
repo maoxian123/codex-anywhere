@@ -619,7 +619,7 @@ def test_reference_index_migration_recovers_partial_creation_or_rejects_mismatch
         with app.app_context(), db.engine.connect() as connection:
             revision = connection.execute(text("SELECT version_num FROM alembic_version")).scalar()
             if expected_success:
-                assert revision == "0008_reference_indexes"
+                assert revision == "0009_conversation_share"
                 indexes = connection.execute(
                     text(
                         "SELECT name FROM sqlite_master WHERE type='index' "

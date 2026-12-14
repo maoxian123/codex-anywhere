@@ -27,6 +27,7 @@ import SidebarMenu from "./SidebarMenu";
 import SettingsPage from "./SettingsPage";
 import Timeline from "./Timeline";
 import OwnershipPanel from "./OwnershipPanel";
+import ShareDialog from "./ShareDialog";
 import { useThreadOwnership, writerConflict } from "./useThreadOwnership";
 import { commandFailure, eventFailure } from "./runtime-errors";
 import {
@@ -1483,6 +1484,9 @@ function Workspace({
             </div>
           </div>
           <div className="topbar-right">
+            {!route.settings && route.id && detail?.thread.id === route.id && (
+              <ShareDialog key={route.id} threadId={route.id} />
+            )}
             {route.id && !route.settings && (
               <button
                 className="icon-button mobile-compose"
